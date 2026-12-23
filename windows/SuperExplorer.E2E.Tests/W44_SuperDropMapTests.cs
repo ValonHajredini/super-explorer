@@ -162,4 +162,32 @@ public class W44_SuperDropMapTests
         Assert.True(after.Feature("superdrop").GetProperty("visibility").GetProperty("reads").GetInt32() > before);
         Assert.Equal("SuperDropDirectoryTransport", after.Feature("superdrop").GetProperty("transport").GetString()); // under e2e only: a real run says SuperDropDnsSdTransport
     }
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern bool SetWindowPos(nint window, nint after, int x, int y, int width, int height, uint flags);
+
+    [Fact]
+    public async Task ASmallWindowWithANoticeKeepsThisPcAndEveryNameInView()
+    {
+        using var network = Network();
+        using var files = Fixture.Make();
+        await using var group = await SuperExplorerApp.LaunchManyAsync([Computer(network, files, "Cafe-PC", networkId: "cafe:public"), Computer(network, files, "Other-PC")]);
+        var (a, b) = (group[0], group[1]);
+        await b.OpenMap();
+        await a.OpenMap();
+        var handle = (await a.StateAsync()).Window.Handle;
+        SetWindowPos((nint)handle, 0, 100, 60, 1000, 520, 0x0004 | 0x0010); // SWP_NOZORDER | SWP_NOACTIVATE
+        await a.WaitForElementAsync("superdrop.network-line.everyone"); // the notice is up under the map
+        await Task.Delay(800);
+        var elements = a.Elements();
+        var scroll = elements.WithId("superdrop.map")!.Bounds;
+        var notice = elements.First(e => e.Id.StartsWith("superdrop.notice:")).Bounds;
+        foreach (var id in new[] { "superdrop.me", "superdrop.me.address" })
+        {
+            var box = elements.WithId(id)!.Bounds;
+            Assert.True(box.Bottom <= notice.Top + 1, $"{id} {box} is under the notice {notice}");
+            Assert.True(box.Bottom <= scroll.Bottom + 1 && box.Top >= scroll.Top - 1, $"{id} {box} is outside the map {scroll}");
+        }
+        a.Screenshot("w_44-small-window");
+    }
 }

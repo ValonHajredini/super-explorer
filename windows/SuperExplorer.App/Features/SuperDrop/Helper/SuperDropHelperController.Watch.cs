@@ -37,7 +37,7 @@ internal sealed partial class SuperDropHelperController
         if (deleteCache) HelperWatch.DeleteFiles(SuperDropFolder);
     }
 
-    private partial object? WatchState() => watch?.State() ?? new { running = false };
+    private partial object? WatchState() => watch?.State() ?? new { running = false, radio = (string?)null, window = "none", listening = false, bursts = 0, strangers = 0 };
 
     private partial object? TestCommandOfTheWatch(string command, JsonElement request)
     {
@@ -98,7 +98,8 @@ internal sealed partial class SuperDropHelperController
             ReadWindow();
             if (radioWanted && window is not null && noBluetooth is null) StartRadio();
             else StopRadio(writeCache: true);
-            if (announcing && browsing is null && c.transport is { } t) Browse(t);
+            var current = c.transport;
+            if (announcing && browsing is null && current is not null) Browse(current);
             FlushCache();
         }
 
@@ -112,7 +113,8 @@ internal sealed partial class SuperDropHelperController
 
         private void OnFound(SuperDropFoundService found)
         {
-            if (SuperDropHello.Decode(found.Txt).Hello is not { } hello || c.identity is null || hello.Id == c.identity.Id) return;
+            var me = c.identity;
+            if (SuperDropHello.Decode(found.Txt).Hello is not { } hello || me is null || hello.Id == me.Id) return;
             var book = c.trust.Book();
             if (!book.IsTrusted(hello.Id) || book.IsBlocked(hello.Id)) return;
             lock (gate)

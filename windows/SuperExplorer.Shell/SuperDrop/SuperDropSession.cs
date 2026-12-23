@@ -123,7 +123,7 @@ internal abstract class SuperDropSession
     {
         var name = helloName is { Length: > 0 } n ? SuperDropWireText.HelloName(n) : "";
         if (name.Length == 0) name = Engine.Options.KnownPeer?.Invoke(Line.PeerId)?.Name ?? SuperDropName.Fallback(Line.PeerId);
-        var os = helloOs is "mac" or "windows" ? helloOs : "computer";
+        var os = SuperDropPeerOs.Canonical(helloOs);
         return new SuperDropPeerRef(Line.PeerId, name, os);
     }
 

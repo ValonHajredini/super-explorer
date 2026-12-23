@@ -49,9 +49,10 @@ public class SuperDropCompositionTests
         Assert.Contains("SuperDropComposition.PlaceholderListenerAllowed(", source);
         foreach (var standIn in new[] { "SuperDropSilentTransport", "SuperDropQuietTransport", "RealTransport", "RealListener", "new SuperDropDirectoryTransport", "new SuperDropPlaceholderListener(loopbackOnly: false" })
             Assert.DoesNotContain(standIn, source);
-        // the engine's port: 45871 first outside tests
+        // the engine's port: 45871 first outside tests, asked of the service
+        Assert.Contains("SuperDropComposition.PreferredPort(", source);
         var exchanges = File.ReadAllText(Path.Combine(AppFolder(), "Features", "SuperDrop", "SuperDropExchanges.cs"));
-        Assert.Contains("SuperDropComposition.PreferredPort(", exchanges);
+        Assert.Contains("owner.WantedPort", exchanges);
     }
 
     [Theory]
@@ -75,4 +76,21 @@ public class SuperDropCompositionTests
     }
 
     private static string AppFolder([CallerFilePath] string here = "") => Path.GetFullPath(Path.Combine(Path.GetDirectoryName(here)!, "..", "SuperExplorer.App"));
+
+    [Fact]
+    public void AReleaseBuildHasNoRealCheckMode()
+    {
+        // the mode lives only between "#if SE_TEST_SEAMS" and "#endif": every line that mentions it is inside such a block
+        var lines = File.ReadAllLines(Path.Combine(AppFolder(), "Program.cs"));
+        var depth = 0;
+        var mentions = 0;
+        foreach (var line in lines)
+        {
+            var text = line.Trim();
+            if (text.StartsWith("#if SE_TEST_SEAMS", StringComparison.Ordinal)) depth++;
+            else if (text.StartsWith("#endif", StringComparison.Ordinal)) depth = Math.Max(0, depth - 1);
+            else if (text.Contains("RealCheck", StringComparison.Ordinal) || text.Contains("real-check", StringComparison.Ordinal)) { mentions++; Assert.True(depth > 0, "outside the test seams: " + text); }
+        }
+        Assert.True(mentions >= 2);
+    }
 }

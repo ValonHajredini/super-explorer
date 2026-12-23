@@ -167,4 +167,47 @@ public class W15_OpenFromOutsideTests(ITestOutputHelper output)
         }
         finally { await app3.QuitAsync(); }
     }
+
+    [Fact]
+    public async Task ACopyThatIsKilledIsReplacedByTheNextLaunchAtOnceTenTimes()
+    {
+        using var fixture = Folders();
+        using var data = Fixture.Make(prefix: "se-userdata");
+        using var home = Fixture.MakeHome();
+        var app = await SuperExplorerApp.LaunchAsync(fixture.At("Photos"), home.Path, data.Path);
+        try
+        {
+            for (var i = 0; i < 10; i++)
+            {
+                using (var process = Process.GetProcessById(app.ProcessId)) { process.Kill(); await process.WaitForExitAsync(); }
+                await app.QuitAsync(); // lets go of its pipe and slot; the process is gone already
+                var clock = Stopwatch.StartNew();
+                app = await SuperExplorerApp.LaunchAsync(fixture.At("Photos"), home.Path, data.Path); // the very next launch must become the app
+                output.WriteLine($"relaunch {i + 1}: {clock.ElapsedMilliseconds} ms");
+            }
+        }
+        finally { await app.QuitAsync(); }
+    }
+
+    [Fact]
+    public async Task ALaunchWhileTheOldCopyIsClosingWaitsForThePlaceAndTheFolderOpensExactlyOnce()
+    {
+        using var fixture = Folders();
+        using var data = Fixture.Make(prefix: "se-userdata");
+        using var home = Fixture.MakeHome();
+        var first = await SuperExplorerApp.LaunchAsync(fixture.At("Photos"), home.Path, data.Path);
+        await first.SendAsync("quit"); // the quit is asked for and acknowledged (the copy begins to close), and the next one is started at once with a folder
+        var closing = first.QuitAsync();
+        SuperExplorerApp second;
+        try { second = await SuperExplorerApp.LaunchAsync(fixture.At("Photos"), home.Path, data.Path, args: [fixture.At("Projects")]); }
+        finally { await closing; }
+        try
+        {
+            var state = await second.WaitUntilStateAsync("the folder is open", s => s.Window.Tabs.Any(t => t.Panes.Any(p => p.Path == fixture.At("Projects"))));
+            await Task.Delay(1500); // a folder that was delivered twice would show as a second tab by now
+            state = await second.StateAsync();
+            Assert.Equal(1, state.Window.Tabs.Count(t => t.Panes.Any(p => p.Path == fixture.At("Projects"))));
+        }
+        finally { await second.QuitAsync(); }
+    }
 }

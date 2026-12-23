@@ -89,20 +89,29 @@ The shared plan, decisions and safety rules: [superdrop_brief.md](superdrop_brie
 
 | Task | What the user gets | Size | Mac story | Done |
 |---|---|---|---|---|
-| [w_44](w_44_superdrop-map.md) | See the other computers on a map | M | NB1 | ☐ |
-| [w_45](w_45_superdrop-send.md) | Send a file; the other person accepts or declines | M | NB2 | ☐ |
-| [w_46](w_46_superdrop-notifications.md) | Answer from a Windows notification | M | NB3 | ☐ |
-| [w_47](w_47_superdrop-many-files.md) | Send many files and whole folders | M | NB4 | ☐ |
-| [w_48](w_48_superdrop-names.md) | Names and Mac data arrive safely | M | NB5, NB5b | ☐ |
-| [w_49](w_49_superdrop-resume.md) | A broken connection continues | M | NB6 | ☐ |
-| [w_50](w_50_superdrop-trust.md) | Trust a computer, or block it | M | NB7 | ☐ |
-| [w_51](w_51_superdrop-roads.md) | The fastest road | M | NB8 | ☐ |
-| [w_52](w_52_superdrop-visibility.md) | Who can see this PC, and where files go | M | NB9 | ☐ |
-| [w_53](w_53_superdrop-arrange.md) | Arrange the map | M | NB10 | ☐ |
-| [w_54](w_54_superdrop-send-anywhere.md) | Send from anywhere, and the history | M | NB11 | ☐ |
-| [w_55](w_55_superdrop-why.md) | Why can't I see the other computer? | M | NB12 | ☐ |
-| [w_56](w_56_superdrop-tray-helper.md) | Receive while Super Explorer is closed | M | NB3b | ☐ |
-| [w_57](w_57_superdrop-bluetooth.md) | Arrange by distance | M | NB13 | ☐ |
-| [w_58](w_58_superdrop-share-wifi.md) | Share my Wi-Fi | M | NB14 | ☐ |
-| [w_59](w_59_superdrop-ready.md) | The map is ready before I open it | M | NB15 | ☐ |
-| [w_60](w_60_superdrop-pass-on.md) | Computers that are out of reach | M | NB16 | ☐ |
+| [w_44](w_44_superdrop-map.md) | See the other computers on a map | M | NB1 | ◐ (done; the real LAN and a click on the sidebar row untested) |
+| [w_45](w_45_superdrop-send.md) | Send a file; the other person accepts or declines | M | NB2 | ◐ (done between Windows apps; a Mac never tried; no-answer and no-space only in the engine tests) |
+| [w_46](w_46_superdrop-notifications.md) | Answer from a Windows notification | M | NB3 | ◐ (the real toast and "Show" not verified) |
+| [w_47](w_47_superdrop-many-files.md) | Send many files and whole folders | M | NB4 | ◐ (speed and time left not asserted) |
+| [w_48](w_48_superdrop-names.md) | Names and Mac data arrive safely | M | NB5, NB5b | ◐ (done in the engine and Core; a Mac never tried) |
+| [w_49](w_49_superdrop-resume.md) | A broken connection continues | M | NB6 | ◐ (done in the engine; a Mac never tried; Try again / Remove buttons not tested) |
+| [w_50](w_50_superdrop-trust.md) | Trust a computer, or block it | M | NB7 | ◐ (done; the green check not asserted) |
+| [w_51](w_51_superdrop-roads.md) | The fastest road | M | NB8 | ☒ not built (one line, best road only) |
+| [w_52](w_52_superdrop-visibility.md) | Who can see this PC, and where files go | M | NB9 | ◐ (Accept without asking not asserted) |
+| [w_53](w_53_superdrop-arrange.md) | Arrange the map | M | NB10 | ☑ |
+| [w_54](w_54_superdrop-send-anywhere.md) | Send from anywhere, and the history | M | NB11 | ◐ (sidebar computer rows not built; drop, Drop Stack, palette not asserted) |
+| [w_55](w_55_superdrop-why.md) | Why can't I see the other computer? | M | NB12 | ◐ (Needs an update not asserted on screen) |
+| [w_56](w_56_superdrop-tray-helper.md) | Receive while Super Explorer is closed | M | NB3b | ◐ (real tray icon and sign-in start not seen) |
+| [w_57](w_57_superdrop-bluetooth.md) | Arrange by distance | M | NB13 | ◐ (stand-in radio only) |
+| [w_58](w_58_superdrop-share-wifi.md) | Share my Wi-Fi | M | NB14 | ◐ (stand-ins only; no real Wi-Fi) |
+| [w_59](w_59_superdrop-ready.md) | The map is ready before I open it | M | NB15 | ◐ (stand-ins only) |
+| [w_60](w_60_superdrop-pass-on.md) | Computers that are out of reach | M | NB16 | ◐ (far computers drawn on windows/sd_near, not merged; asking through another computer not built) |
+
+### Super Drop: where things stand (checked 2026-12-23)
+
+Each task file ends with a "Status" section: every acceptance point as done (with the test), done but unverified (what a person must check) or not built. What only a person can check is collected in [superdrop_hand_checks.md](superdrop_hand_checks.md). ◐ means built, with something named in the file not asserted or not tried for real; nothing was ticked on a report alone.
+
+- **Never run against a real Mac or a real second PC.** Every transfer, pairing and resume was proven between Windows engines (real TLS on loopback, or several real app copies on one PC). The rule book, the sample vectors and an OpenSSL 3.5 interop run are the only evidence about the Mac's side.
+- **Not built:** several lines and roads (w_51); asking and answering through another computer (w_60's sealed exchange, switched off); computer rows in the sidebar to drop on (w_54); a "Check for updates" button for an out-of-date computer (w_55).
+- **Not on `windows/superdrop` yet:** the far-computer drawing of w_60 is on `windows/sd_near` (`291b3cf`).
+- **The speed bench** (Release, 2026-12-23, one run each, one PC with a Public Wi-Fi): 1 GiB in one file 16.9 s (61 MB/s); 10,000 files of 2 KiB 20.0 s (500 files/s); 10,000 files of 100 KiB 56.9 s. The plain-disk floor measured in the same session for the same file operations with no network: 2 KiB files 6.1 s plain, 9.9 s with the Zone.Identifier stream, 13.3 s with dates and attributes; 100 KiB files 18.6 s plain, 27.0 s with dates and attributes; 1 GiB one file 0.4 s unflushed, 3.8 s flushed. So the receiver costs about 1.5 to 3 times the plain disk and the 100 KiB case is 3.4 times the 1 GiB run (the aim was 3 times); the floor itself swings by a factor of two between runs. The 100 KiB figure came from a separate run a few minutes after the floor, not from the same minute.

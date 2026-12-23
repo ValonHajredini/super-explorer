@@ -111,6 +111,15 @@ public sealed class SuperDropNearFeature : Feature
                 panel.Children.Add(open);
             }
         }
+        var pass = SuperDropPassOnCenter.For(context.Services);
+        var help = new CheckBox { Content = "Help pass signals on", IsChecked = pass.Help, IsEnabled = center.Enabled };
+        AutomationProperties.SetAutomationId(help, "settings.superdrop.help-pass-on");
+        AutomationProperties.SetName(help, "Help pass signals on");
+        help.Click += (_, _) => pass.SetHelp(help.IsChecked == true);
+        panel.Children.Add(help);
+        panel.Children.Add(Caption(center.Enabled
+            ? "Lets computers that cannot hear each other see one another through this PC. Only small messages are passed on, never a file, and this PC shows nothing about them."
+            : "Turn on Bluetooth first.", "settings.superdrop.help-pass-on-note"));
         if (center.ListenOnlyText is { } listenOnly) panel.Children.Add(Caption(listenOnly, "settings.superdrop.bluetooth-listen-only"));
         return panel;
     }

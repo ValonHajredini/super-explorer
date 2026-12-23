@@ -202,6 +202,7 @@ public sealed class SuperDropMapView : IPaneView
     }
 
     private string? noticeDrawn;
+    private double autoOffset;
 
     private void RenderNotice()
     {
@@ -277,6 +278,7 @@ public sealed class SuperDropMapView : IPaneView
         var height = Math.Max(roomH - 4, need.Height);
         canvas.Width = width;
         canvas.Height = height;
+        var overflows = need.Height > roomH;
         centre = (width / 2, SuperDropMapPlan.TopMargin + (height - SuperDropMapPlan.TopMargin - SuperDropMapPlan.BottomMargin) / 2);
 
         // the rings and the empty card are redrawn; the nodes stay the same elements (the one with the keyboard keeps it)
@@ -307,6 +309,19 @@ public sealed class SuperDropMapView : IPaneView
             canvas.Children.Remove(nodes[gone].Element);
             nodes.Remove(gone);
         }
+
+        // not room enough for the whole map under the cards and the notice: the rings are as small as the words allow, and the view starts where this PC's block is whole
+        // (scrolling is the last resort; the middle, and every name beside it, is never what is hidden)
+        if (overflows)
+        {
+            var offset = Math.Max(0, centre.Cy + 140 - roomH);
+            if (scroll.VerticalOffset < 1 || Math.Abs(scroll.VerticalOffset - autoOffset) < 1)
+            {
+                autoOffset = offset;
+                scroll.DispatcherQueue.TryEnqueue(() => scroll.ChangeView(null, offset, null, true));
+            }
+        }
+        else autoOffset = 0;
 
         // the rings stop short of the discs and their words (they run behind nothing)
         var blocks = new List<Windows.Foundation.Rect>
@@ -563,7 +578,7 @@ internal sealed class SuperDropNodeView
         if (peer.Blocked) Line(SuperDropMapText.Blocked, "superdrop.blocked", "SystemFillColorCriticalBrush");
         if (peer.LookalikeOf is { } twin) Line(SuperDropTrustText.LookalikeWarning(twin), "superdrop.lookalike", "SystemFillColorCautionBrush");
         if (peer.AnotherNetwork) Line(SuperDropMapText.OnAnotherNetwork, "superdrop.another-network");
-        else if (peer.ReachedThrough is not null) Line(SuperDropMapText.OnAnotherNetwork, "superdrop.reached");
+        else if (peer.ReachedThrough is not null) Line(SuperDropPassOnText.ReachedThrough(peer.ReachedThrough == "another computer" ? "another computer" : peer.ReachedThrough), "superdrop.reached");
         else if (peer.LastSeenText is { } seen) Line(seen, "superdrop.last-seen");
         if (!peer.CanSend && peer.WhyNot is { } why && !peer.Blocked) Line(why, "superdrop.offline-reason");
         foreach (var contribution in SuperDropSeams.NodeBelow.Items)

@@ -106,6 +106,15 @@ public class W56_SuperDropTrayHelperTests
         Assert.False(File.Exists(RunFile(data)));
         Assert.True(IsFree(HelperLock(data)));
         Assert.True(background.GetProperty("line").GetBoolean());
+        // the map shows one notice at a time, most urgent first (the notification permission, the new network…): send those away until ours is up
+        for (var i = 0; i < 8; i++)
+        {
+            var now = app.Elements();
+            if (now.WithId("superdrop.background-line.turn-on") != null) break;
+            var other = now.FirstOrDefault(e => e.Id is { } id && id.StartsWith("superdrop.", StringComparison.Ordinal) && id.EndsWith(".dismiss", StringComparison.Ordinal));
+            if (other?.Id is { } dismiss) { await app.ClickAsync(dismiss); await Task.Delay(300); }
+            else await Task.Delay(300);
+        }
         var elements = await app.WaitUntilAsync("the line", e => e.WithId("superdrop.background-line.turn-on") != null);
         Assert.NotNull(elements.WithId("superdrop.background-line.turn-on"));
         app.Screenshot("w_56-line");

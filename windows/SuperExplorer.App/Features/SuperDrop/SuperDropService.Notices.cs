@@ -17,7 +17,7 @@ public sealed partial class SuperDropService
             if (!started || Identity is null || networks is null) return null;
             if (visibilityState.HiddenByPublicNetwork) return SuperDropMapText.PublicNetworkQuestion;
             if (visibilityState.Mode == SuperDropVisibility.Nobody && !visibilityState.IsPending && unknownChoice is null
-                && networks.Read().Any(l => l.Link.Fingerprint is null && !l.Link.IsPending)) return SuperDropMapText.NewNetworkQuestion;
+                && Links.Any(l => l.Link.Fingerprint is null && !l.Link.IsPending)) return SuperDropMapText.NewNetworkQuestion;
             return null;
         }
     }
@@ -31,6 +31,8 @@ public sealed partial class SuperDropService
             {
                 Buttons = [new SuperDropNoticeButton("superdrop.make-new-identity", "Make a new identity", MakeNewIdentity)],
             });
+        if (RetryingListen && Problem is { } listenProblem)
+            list.Add(new SuperDropNotice("superdrop.listen-problem", 2, listenProblem, "\uE783"));
         if (WaitingForFirewallSentence)
             list.Add(new SuperDropNotice("superdrop.firewall", 5, SuperDropMapText.FirewallSentence, "\uE72E")
             {

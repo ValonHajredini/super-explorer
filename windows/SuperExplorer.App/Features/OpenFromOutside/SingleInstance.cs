@@ -17,6 +17,7 @@ public sealed class SingleInstance : IDisposable
     private static SingleInstance? held; // the mutex lives as long as the process
 
     private readonly Mutex mutex;
+    private volatile bool closing;
     private readonly CancellationTokenSource stop = new();
     private readonly string pipeName;
 
@@ -40,6 +41,30 @@ public sealed class SingleInstance : IDisposable
         return held = new SingleInstance(mutex, key);
     }
 
+    /// <summary>
+    /// This running app has begun to close: from now on it answers a hand-over "closing" and opens nothing of it, so the launch that sent it knows the folders
+    /// were not taken and tries again (it becomes the app itself the moment the place is free).
+    /// </summary>
+    public static void BeginClosing() { if (held is { } h) h.closing = true; }
+
+    /// <summary>
+    /// The place may be taken by a copy that is closing (it holds the mutex until its process is gone), or by one that is busy: until <paramref name="total"/> is over, a short try
+    /// to hand the folders over alternates with a try to become the app; the first one that works ends it. Returns the instance, or null (<paramref name="handedOver"/>
+    /// says whether the running copy took the folders).
+    /// </summary>
+    public static SingleInstance? Acquire(string key, HandOver message, TimeSpan total, out bool handedOver)
+    {
+        var until = DateTime.UtcNow + total;
+        handedOver = false;
+        while (true)
+        {
+            if (TryBecomePrimary(key) is { } instance) return instance;
+            if (Send(key, message, TimeSpan.FromMilliseconds(1500))) { handedOver = true; return null; }
+            if (DateTime.UtcNow >= until) return null;
+            Thread.Sleep(100);
+        }
+    }
+
     /// <summary>Answers hand-overs, one at a time, for as long as the process runs. <paramref name="received"/> runs on a pool thread.</summary>
     public void Listen(Action<HandOver> received) => _ = Task.Run(() => LoopAsync(received));
 
@@ -55,7 +80,12 @@ public sealed class SingleInstance : IDisposable
                 using var limit = CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
                 limit.CancelAfter(ReadLimit);
                 var line = await ReadLineAsync(pipe, limit.Token);
-                if (line != null && HandOver.TryParse(line) is { } message)
+                if (line != null && closing)
+                {
+                    await pipe.WriteAsync("closing\n"u8.ToArray(), limit.Token);
+                    await pipe.FlushAsync(limit.Token);
+                }
+                else if (line != null && HandOver.TryParse(line) is { } message)
                 {
                     received(message);
                     await pipe.WriteAsync("ok\n"u8.ToArray(), limit.Token);

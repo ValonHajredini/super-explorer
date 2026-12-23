@@ -64,7 +64,7 @@ internal static class SuperDropConnector
                             case SuperDropMessage.Hello hello:
                                 var name = SuperDropWireText.HelloName(hello.Name ?? "");
                                 if (name.Length == 0) name = SuperDropName.Fallback(line.PeerId);
-                                var os = hello.Os is "mac" or "windows" ? hello.Os : "computer";
+                                var os = SuperDropPeerOs.Canonical(hello.Os);
                                 var peer = new SuperDropPeerRef(line.PeerId, name, os);
                                 var verdict = SuperDropCompatibility.Decide(engine.HelloCaps.Versions, hello.Versions);
                                 line.Abort();

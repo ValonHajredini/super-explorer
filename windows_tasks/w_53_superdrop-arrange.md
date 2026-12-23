@@ -2,7 +2,7 @@
 
 - **Mac story:** NB10
 - **Rule book:** §17 · **samples:** placements, identicon, txt
-- **Status:** in progress
+- **Status:** done (checked 2026-12-23, see the end)
 
 Read `superdrop_brief.md` first.
 
@@ -15,3 +15,11 @@ The full criteria are the Mac story's in `docs/plan/slices.md`; the ones above a
 
 ## Done when
 The samples pass in Core tests, `W53_*` e2e proves the criteria between real copies of the app, and what was not verified is written here.
+
+## Status (checked 2026-12-23)
+
+A strict reading of the tests, not of reports. The engine suite (`~SuperDropEngine`) was run on the merged tree; the e2e suites were read, not re-run in this pass.
+
+- **Drag or use the keyboard; it stays that way**: *done.* `W53_SuperDropArrangeTests.AComputerMovesByPointerAndByKeyStaysWhereItWasPutAndResetAsksFirst` (pointer, Ctrl+Shift+arrows, kept after a relaunch, Reset asks first).
+- **A trusted computer that is away stays, grey, with last seen**: *done.* `ATrustedComputerThatLeavesStaysGreyWithLastSeenAndCannotBeSentTo`.
+- **Your own name and colour; a list form**: *done.* `NameAndColourAreSeenByTheOtherComputerAndTheListSortsTheSameComputers`.

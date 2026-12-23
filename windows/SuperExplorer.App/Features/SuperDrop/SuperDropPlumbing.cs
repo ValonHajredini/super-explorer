@@ -19,6 +19,13 @@ public sealed class SuperDropSettingsFiles(string userData) : ISuperDropJsonFile
 /// What the app listens with. The sessions and send lanes fill this in (the TLS listener of <c>Shell/SuperDrop</c>); the service only asks for the
 /// port to announce and starts / stops it. <see cref="WillAskFirewall"/>: starting it for the first time makes Windows ask (§ the brief, item 5).
 /// </summary>
+/// <summary>A listener that can change its port while it runs (the engine's): true = moved, false = not now.</summary>
+public interface ISuperDropPortMovable
+{
+    int Port { get; }
+    Task<bool> MoveToAsync(int port);
+}
+
 public interface ISuperDropListenerHost
 {
     /// <summary>The port the announcement carries; 0 while not listening.</summary>
@@ -90,7 +97,7 @@ public interface ISuperDropNetworks
 /// <b>Only with <c>SE_E2E=1</c></b>: the networks are what <c>SE_SUPERDROP_NETWORK_ID</c> says (<see cref="SuperDropFakeNetworks"/>), or what the file
 /// <c>&lt;user data&gt;\superdrop\e2e-network-id</c> says once it exists (an empty file is a connection that cannot be told).
 /// </summary>
-public sealed class SuperDropFakeNetworkSource(string userData, string? fromEnvironment) : ISuperDropNetworks
+public sealed class SuperDropFakeNetworkSource(string userData, string? fromEnvironment, int delayMilliseconds = 0) : ISuperDropNetworks
 {
     private string? Text()
     {
@@ -99,7 +106,12 @@ public sealed class SuperDropFakeNetworkSource(string userData, string? fromEnvi
         return fromEnvironment;
     }
 
-    public IReadOnlyList<SuperDropWindowsLink> Read() => SuperDropFakeNetworks.Parse(Text());
+    /// <summary>A read that takes a while (<c>SE_SUPERDROP_NETWORK_DELAY_MS</c>, e2e only): what a slow gateway look-up does, so a test can see the UI keeps answering.</summary>
+    public IReadOnlyList<SuperDropWindowsLink> Read()
+    {
+        if (delayMilliseconds > 0) Thread.Sleep(delayMilliseconds);
+        return SuperDropFakeNetworks.Parse(Text());
+    }
     public string Describe() => Text() ?? SuperDropFakeNetworks.Default;
 }
 

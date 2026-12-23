@@ -238,6 +238,7 @@ public sealed class TransferCenter
     /// </summary>
     public void CancelAll()
     {
+        OpenFromOutside.SingleInstance.BeginClosing();
         timer?.Stop();
         PausesRun++;
         foreach (var hook in pauseHooks.ToList()) hook(); // external rows are never cancelled here: their owners pause them
