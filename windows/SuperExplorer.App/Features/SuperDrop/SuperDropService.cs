@@ -262,6 +262,7 @@ public sealed partial class SuperDropService
         listening = true;
         if (!settings.Listened) SaveSettings(settings with { Listened = true });
         BuildMe();
+        await Helper.SuperDropAppHandOver.WaitForQuietAsync(); // w_56: the login helper may still hold the network name
         await AnnounceAsync(force: true);
         Raise();
     }

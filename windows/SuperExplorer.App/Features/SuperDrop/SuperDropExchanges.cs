@@ -138,7 +138,7 @@ public sealed partial class SuperDropExchanges
     }
 
     /// <summary>What this app says it can do (brief, "capabilities are earned"): only what the session layer completely does.</summary>
-    private static SuperDropEngineCapabilities Capabilities() => SuperDropEngineCapabilities.None;
+    private static SuperDropEngineCapabilities Capabilities() => SuperDropEngineCapabilities.Default; // pairing is earned; resume and lines when the sessions lane finishes them
 
     private Func<string, SuperDropVolumeFacts>? VolumeStandIn()
     {
