@@ -63,8 +63,8 @@ public class SuperDropEngineBenchTests(ITestOutputHelper output)
         if (!On || (Only != "" && Only != "floor2")) return;
         using var tmp = new TempFolder();
         var chunk = new byte[1 << 20]; new Random(1).NextBytes(chunk);
-        foreach (var (size, count) in new[] { (2048, 10_000), (100 * 1024, 10_000) })
-            foreach (var par in new[] { 1, 2, 4, 8 })
+        foreach (var (size, count) in new[] { (2048, 10_000) })
+            foreach (var par in new[] { 1, 2, 3, 4, 8 })
             {
                 var dir = Path.Combine(tmp.Path, $"{size}-{par}"); Directory.CreateDirectory(dir);
                 Time($"{count} x {size} B, {par} writers in parallel, plain", () =>
@@ -72,6 +72,8 @@ public class SuperDropEngineBenchTests(ITestOutputHelper output)
                     {
                         using var f = new FileStream(Path.Combine(dir, $"f{i:D5}.bin"), FileMode.CreateNew, FileAccess.ReadWrite, FileShare.Read, 1 << 16);
                         f.Write(chunk, 0, size);
+                        f.Dispose();
+                        SuperDropStreams.Write(Path.Combine(dir, $"f{i:D5}.bin"), SuperDropStreams.Zone, [(byte)91]);
                     }));
             }
     }
