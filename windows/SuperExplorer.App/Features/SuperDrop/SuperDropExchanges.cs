@@ -130,7 +130,7 @@ public sealed partial class SuperDropExchanges
             Capabilities = Capabilities(),
             Timings = timings,
             LoopbackOnly = IsE2E,
-            PreferredPort = int.TryParse(Env("SE_SUPERDROP_DEFAULT_PORT"), out var port) ? port : null,
+            PreferredPort = int.TryParse(Env("SE_SUPERDROP_DEFAULT_PORT"), out var port) ? port : IsE2E ? null : SuperDropComposition.PreferredPort(owner.Visibility), // §19.3: 45871 first, any port for "Nobody"
             AppVersion = AppInfo.VersionOf(System.Reflection.Assembly.GetEntryAssembly() ?? typeof(SuperDropExchanges).Assembly).Version,
             Volume = IsE2E ? VolumeStandIn() : null,
         };

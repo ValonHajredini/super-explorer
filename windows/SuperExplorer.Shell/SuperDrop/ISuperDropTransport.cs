@@ -29,3 +29,9 @@ public interface ISuperDropTransport : IAsyncDisposable
     /// <summary>Withdraws the announcement (visibility Nobody, or leaving).</summary>
     Task WithdrawAsync(CancellationToken cancel = default);
 }
+
+/// <summary>A transport that can be told "the network changed or the PC woke": it looks again at once instead of at its next turn.</summary>
+public interface ISuperDropRefreshable
+{
+    void RefreshDiscovery();
+}

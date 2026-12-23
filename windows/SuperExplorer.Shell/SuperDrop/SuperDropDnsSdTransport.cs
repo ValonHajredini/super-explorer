@@ -16,7 +16,7 @@ namespace SuperExplorer.Shell.SuperDrop;
 /// Whether the system reports a goodbye is not assumed: besides a PTR record with a TTL of 0 the browse is started again every <see cref="RefreshInterval"/> and what does not come back is dropped.
 /// Adapters that are virtual switches or tunnels are never roads and never addresses.
 /// </summary>
-public sealed unsafe class SuperDropDnsSdTransport : ISuperDropTransport
+public sealed unsafe class SuperDropDnsSdTransport : ISuperDropTransport, ISuperDropRefreshable
 {
     public const string ServiceType = "_sxnearby._tcp.local";
     public static readonly TimeSpan RefreshInterval = TimeSpan.FromSeconds(60);
@@ -244,6 +244,9 @@ public sealed unsafe class SuperDropDnsSdTransport : ISuperDropTransport
             _ = Task.Run(() => Problem($"The system's DNS-SD could not look for other computers (code {status})."));
         }
     }
+
+    /// <summary>The network changed or the PC woke: browse again now (what does not come back is dropped by the usual sweep).</summary>
+    public void RefreshDiscovery() => Cycle();
 
     private void Cycle()
     {
