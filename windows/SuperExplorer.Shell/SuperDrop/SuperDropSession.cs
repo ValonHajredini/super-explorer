@@ -145,15 +145,19 @@ internal abstract class SuperDropSession
         if (Pair is not null || Line.IsClosed || !Options.Capabilities.Pair || !PeerSpeaksPairing) return;
         var role = incoming ? SuperDropPairingRole.Responder : SuperDropPairingRole.Initiator;
         Pair = new SuperDropPairingMachine(role, Options.Identity.Id, Line.PeerId, SuperDropPairCode.RandomNonce(Options.Random));
-        PairInfo = new SuperDropPairingInfo { Id = PairId, Peer = CurrentPeer, Incoming = incoming, Alone = alone };
+        var book = Options.Trust.Book();
+        PairInfo = new SuperDropPairingInfo { Id = PairId, Peer = CurrentPeer, Incoming = incoming, Alone = alone, LookalikeOf = book.IsTrusted(Line.PeerId) ? null : book.Lookalike(Line.PeerId, CurrentPeer.Name)?.Name };
         _pairStarted = DateTimeOffset.UtcNow;
         Engine.RegisterPairing(PairInfo, this);
+        AttachPairing(PairInfo);
         if (!incoming) await RunPairAsync(Pair.Handle(new SuperDropPairingEvent.Start(alone))).ConfigureAwait(false);
         PairInfo.Raise();
         if (alone || incoming) Engine.RaisePairingAsked(PairInfo);
     }
 
     protected abstract string PairId { get; }
+    /// <summary>The transfer the pairing rides with shows it.</summary>
+    protected virtual void AttachPairing(SuperDropPairingInfo info) { }
 
     /// <summary>A pairing message. True when it was one (and has been dealt with).</summary>
     protected async ValueTask<bool> HandlePairMessageAsync(SuperDropMessage message)
@@ -207,14 +211,23 @@ internal abstract class SuperDropSession
     {
         if (_pairOver) return;
         _pairOver = true;
+        // the trust is on disk before anybody is told (§14.5)
+        if (result.Kind == SuperDropPairingResultKind.Trusted) Engine.StoreTrust(CurrentPeer, Line.PeerPublicKey);
         if (PairInfo is { } info)
         {
+            var who = info.Peer.Name;
+            info.Sentence = result.Kind switch
+            {
+                SuperDropPairingResultKind.Trusted => SuperDropTrustText.TrustedLine(who),
+                SuperDropPairingResultKind.Rejected => SuperDropTrustText.Mismatch(who),
+                SuperDropPairingResultKind.TimedOut => SuperDropTrustText.PairingTimedOut(who),
+                _ => SuperDropTrustText.PairingFailed(who),
+            };
             info.Result = result;
             info.MyPress ??= Pair?.MyPress;
             info.PeerPress = Pair?.PeerPress;
             info.Raise();
         }
-        if (result.Kind == SuperDropPairingResultKind.Trusted) Engine.StoreTrust(CurrentPeer, Line.PeerPublicKey);
         if (result.Kind == SuperDropPairingResultKind.Failed) await TrySendAsync(new SuperDropMessage.Error("protocol")).ConfigureAwait(false);
         Engine.UnregisterPairing(PairInfo);
         Engine.NotifyListChanged();
@@ -222,6 +235,12 @@ internal abstract class SuperDropSession
     }
 
     public void PostPress(bool ok) => Post(() => PressAsync(ok));
+
+    /// <summary>The person closes the card, or the computer was blocked: whatever the pairing has reached, nothing is trusted (§14.6).</summary>
+    public void PostCancelPairing() => Post(async () =>
+    {
+        if (PairActive) await RunPairAsync([new SuperDropPairingAction.Finish(SuperDropPairingResult.LineEnded)]).ConfigureAwait(false);
+    });
 
     protected async ValueTask PressAsync(bool ok)
     {

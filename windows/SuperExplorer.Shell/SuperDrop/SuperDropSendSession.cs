@@ -58,6 +58,7 @@ internal sealed class SuperDropSendSession : SuperDropSession
     private IDisposable? _awake;
     private bool _lingering;
     private long _lastRaiseTicks;
+    private TaskCompletionSource<SuperDropWireOutcome> TransferOver { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     private SuperDropSendSession(SuperDropEngine engine, SuperDropTlsLine line, SuperDropOutgoing outgoing, SuperDropPrepared prepared) : base(engine, line)
     {
@@ -70,6 +71,7 @@ internal sealed class SuperDropSendSession : SuperDropSession
     protected override SuperDropPeerRef CurrentPeer => _peer;
     protected override bool PeerSpeaksPairing => _peerHello?.CanPair == true;
     protected override bool InitiatesWhenAsked => true;
+    protected override void AttachPairing(SuperDropPairingInfo info) { _outgoing.Pairing = info; _outgoing.Raise(); }
     protected override string PairId => "pair-" + _prepared.Offer.Id;
 
     /// <summary>Opens the line to the computer the person picked (§8.3: the key must give that ID, before anything is sent) and runs the transfer to its end.</summary>
@@ -93,7 +95,14 @@ internal sealed class SuperDropSendSession : SuperDropSession
         if (line is null) return failure;
         var session = new SuperDropSendSession(engine, line, outgoing, prepared);
         handle.Session = session;
-        try { return await session.RunLineAsync().ConfigureAwait(false); }
+        engine.AddSession(session);
+        // the transfer is over when the machine says so; a pairing that is still being compared keeps the line (and this session) a while longer
+        var run = session.RunLineAsync();
+        try
+        {
+            await Task.WhenAny(session.TransferOver.Task, run).ConfigureAwait(false);
+            return session.TransferOver.Task.IsCompleted ? session.TransferOver.Task.Result : await run.ConfigureAwait(false);
+        }
         finally { handle.Session = null; }
     }
 
@@ -114,8 +123,11 @@ internal sealed class SuperDropSendSession : SuperDropSession
             _awake?.Dispose();
             if (LineBroken) Line.Abort(); else await Line.CloseAsync().ConfigureAwait(false);
             Line.Dispose();
+            Engine.SessionOver(this);
         }
-        return _machine.Outcome ?? SuperDropWireOutcome.Fail(SuperDropFailureKind.ConnectionLost);
+        var result = _machine.Outcome ?? SuperDropWireOutcome.Fail(SuperDropFailureKind.ConnectionLost);
+        TransferOver.TrySetResult(result);
+        return result;
     }
 
     // ---- what arrives ----------------------------------------------------------------------------------------------------
@@ -391,6 +403,7 @@ internal sealed class SuperDropSendSession : SuperDropSession
         _outgoing.IsFinished = outcome.Kind != SuperDropWireOutcomeKind.Paused;
         _outgoing.Raise();
         Engine.NotifyListChanged();
+        TransferOver.TrySetResult(outcome);
         var lingers = PairActive && !LineBroken && outcome.Kind is not (SuperDropWireOutcomeKind.NoAnswer or SuperDropWireOutcomeKind.Busy or SuperDropWireOutcomeKind.Limited or SuperDropWireOutcomeKind.Failed);
         if (lingers) { _lingering = true; return; }
         await PairLineEndedAsync().ConfigureAwait(false);
@@ -424,7 +437,7 @@ internal sealed class SuperDropBatch(SuperDropTlsLine line)
     private readonly MemoryStream _buffer = new();
     private int _files;
 
-    public void Add(byte[] frames) { _buffer.Write(frames); if (frames.Length > 0) _files += 0; }
+    public void Add(byte[] frames) => _buffer.Write(frames);
 
     public async ValueTask MaybeFlushAsync(CancellationToken cancel)
     {

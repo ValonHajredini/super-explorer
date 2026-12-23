@@ -6,10 +6,13 @@ namespace SuperExplorer.Shell.SuperDrop;
 public sealed record SuperDropEngineCapabilities
 {
     public bool Resume { get; init; }
-    public bool Pair { get; init; }
+    public bool Pair { get; init; } = true;
     /// <summary>1 … 4 (more than 1 needs <see cref="Resume"/>).</summary>
     public int Lines { get; init; } = 1;
-    public static readonly SuperDropEngineCapabilities None = new();
+    /// <summary>What this process really does today.</summary>
+    public static readonly SuperDropEngineCapabilities Default = new();
+    /// <summary>Says nothing of pairing, resume or lines: a bare NB2-style computer (tests of the plain conversation).</summary>
+    public static readonly SuperDropEngineCapabilities None = new() { Pair = false };
 }
 
 /// <summary>Waits, in one place so tests can make them short. The defaults are the rule book's.</summary>
@@ -49,7 +52,7 @@ public sealed class SuperDropEngineOptions
     /// <summary>The user data folder: the engine keeps its records, ledger and finished list under <c>superdrop</c> in it.</summary>
     public required string UserDataFolder { get; init; }
     public Func<DateTimeOffset> Clock { get; init; } = () => DateTimeOffset.UtcNow;
-    public SuperDropEngineCapabilities Capabilities { get; init; } = SuperDropEngineCapabilities.None;
+    public SuperDropEngineCapabilities Capabilities { get; init; } = SuperDropEngineCapabilities.Default;
     public SuperDropEngineTimings Timings { get; init; } = new();
     public SuperDropNameRules ReceiveRules { get; init; } = SuperDropNameRules.Windows;
     /// <summary>true = the listener is on 127.0.0.1 only (tests, e2e).</summary>

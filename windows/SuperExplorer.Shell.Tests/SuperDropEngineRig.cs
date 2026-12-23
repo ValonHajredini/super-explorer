@@ -67,7 +67,7 @@ public sealed class EngineRig : IAsyncDisposable
             ReceiveFolder = () => inbox.Path,
             UserDataFolder = user.Path,
             LoopbackOnly = true,
-            Capabilities = caps ?? SuperDropEngineCapabilities.None,
+            Capabilities = caps ?? SuperDropEngineCapabilities.Default,
             Timings = timings ?? new SuperDropEngineTimings(),
             Volume = volume,
             Clock = clock ?? (() => DateTimeOffset.UtcNow),

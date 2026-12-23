@@ -10,6 +10,8 @@ namespace SuperExplorer.Shell.SuperDrop;
 public sealed class SuperDropEngine : IAsyncDisposable
 {
     public const int MaxIncomingLines = 4;
+    /// <summary>Lines that are being served now.</summary>
+    public int IncomingLineCount => Volatile.Read(ref _incomingLines);
 
     private readonly object _gate = new();
     private readonly List<SuperDropIncoming> _incoming = [];
@@ -127,7 +129,7 @@ public sealed class SuperDropEngine : IAsyncDisposable
         List<SuperDropSession> sessions;
         lock (_gate) sessions = [.. _sessions];
         foreach (var job in _jobs.Values.ToList()) { job.Prepare.Cancel(); job.Handle.Cancel(); }
-        foreach (var session in sessions) { if (session is SuperDropReceiveSession r) r.PostCancel(); }
+        foreach (var session in sessions) { if (session is SuperDropReceiveSession r) r.PostCancel(); else if (session is SuperDropSendSession sd) sd.PostCancel(); else session.PostCancelPairing(); }
         foreach (var session in sessions) { try { await session.Finished.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false); } catch (TimeoutException) { } }
         if (_listener is not null) await _listener.DisposeAsync().ConfigureAwait(false);
         if (_acceptLoop is not null) { try { await _acceptLoop.ConfigureAwait(false); } catch (Exception) { } }
@@ -293,6 +295,7 @@ public sealed class SuperDropEngine : IAsyncDisposable
         }
         receiver?.PostCancel();
         if (pairing.Session is SuperDropReceiveSession pr) pr.PostCancel();
+        else pairing.Session?.PostCancelPairing();
     }
 
     /// <summary>The person's answer to a question. True only for the answer that counted (first wins).</summary>
@@ -319,7 +322,8 @@ public sealed class SuperDropEngine : IAsyncDisposable
     }
 
     /// <summary>Trust… with no file (§14.6): opens a line that only pairs.</summary>
-    public SuperDropPairingInfo StartTrust(SuperDropId id) => throw new NotImplementedException();
+    public Task<(SuperDropPairingInfo? Info, string? Sentence)> StartTrustAsync(SuperDropId id, CancellationToken cancel = default) =>
+        SuperDropTrustSession.StartAsync(this, id, cancel);
 
     /// <summary>Block: whatever is open with the computer (questions, pairings) ends at once.</summary>
     public void Forget(SuperDropId id)
@@ -358,6 +362,7 @@ public sealed class SuperDropEngine : IAsyncDisposable
         }
     }
 
+    internal void AddSession(SuperDropSession session) { lock (_gate) _sessions.Add(session); }
     internal void SessionOver(SuperDropSession session) { lock (_gate) _sessions.Remove(session); }
 
     internal bool TryBeginQuestion(SuperDropId id) { lock (_gate) return _asking.Add(id); }

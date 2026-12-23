@@ -29,6 +29,7 @@ internal sealed class SuperDropReceiveSession : SuperDropSession
     public SuperDropIncoming? Incoming => _incoming;
     protected override SuperDropPeerRef CurrentPeer => _peer ??= PeerRef(_peerHello?.Name, _peerHello?.Os);
     protected override bool PeerSpeaksPairing => _peerHello?.CanPair == true;
+    protected override void AttachPairing(SuperDropPairingInfo info) { if (_incoming is not null) { _incoming.Pairing = info; _incoming.Raise(); } }
     protected override string PairId => "pair-" + Guid.NewGuid().ToString("N")[..16];
 
     /// <summary>Runs the line to its end. Never throws.</summary>
@@ -322,6 +323,7 @@ internal sealed class SuperDropReceiveSession : SuperDropSession
         _incoming.Files = ask.Offer.Count;
         _incoming.Links = ask.Offer.Links;
         _incoming.HasRoom = ask.HasRoom;
+        _incoming.Pairing = PairInfo;
         _incoming.TooLargeLimit = ask.Limit;
         _incoming.DestinationFolder = _destination;
         _incoming.CanResume = _machine.ResumeAgreed;
