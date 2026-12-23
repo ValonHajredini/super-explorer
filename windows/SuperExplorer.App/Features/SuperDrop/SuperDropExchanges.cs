@@ -484,6 +484,10 @@ public sealed partial class SuperDropExchanges
     public IReadOnlyList<SuperDropIncoming> OpenQuestions =>
         engine?.Incoming.Where(i => i.State == SuperDropIncomingState.Asking && i.Question.IsOpen).ToList() ?? [];
 
+    /// <summary>The pairings this PC began (a "Trust…", or the code of a file it sent) that still wait for the two presses.</summary>
+    public IReadOnlyList<SuperDropPairingInfo> OutgoingPairings =>
+        engine?.Pairings.Where(p => !p.Incoming && p.Result is null && p.Code is not null).ToList() ?? [];
+
     public IReadOnlyList<SuperDropPairingInfo> OpenPairingRequests =>
         engine?.Pairings.Where(p => p.Alone && p.Incoming && p.Result is null).ToList() ?? [];
 
