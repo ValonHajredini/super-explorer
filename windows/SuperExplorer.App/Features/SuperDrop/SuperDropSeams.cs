@@ -84,6 +84,10 @@ public static class SuperDropSeams
 
     public static IReadOnlyList<SuperDropNotice> PostedNotices => Posted.ToList();
 
+    /// <summary>A map came on screen (true) or went away (false): the near lane listens by Bluetooth only while one is shown (§20.1).</summary>
+    public static event Action<WindowContext, bool>? MapShown;
+    public static void NoteMap(WindowContext window, bool shown) => MapShown?.Invoke(window, shown);
+
     /// <summary>The maps draw again (something under a node or on top of the map changed).</summary>
     public static event Action? Refreshed;
     public static int RefreshCount { get; private set; }

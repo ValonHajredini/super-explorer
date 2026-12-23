@@ -103,7 +103,8 @@ public sealed class SuperDropMapView : IPaneView
         };
         scroll.SizeChanged += (_, _) => Schedule();
         root.ActualThemeChanged += (_, _) => { Schedule(); };
-        root.Loaded += (_, _) => { loaded = true; Schedule(); };
+        root.Loaded += (_, _) => { loaded = true; SuperDropSeams.NoteMap(window, true); Schedule(); };
+        root.Unloaded += (_, _) => SuperDropSeams.NoteMap(window, false);
 
         Views.AddOrUpdate(window, this);
         service.Opened();
@@ -254,7 +255,7 @@ public sealed class SuperDropMapView : IPaneView
         var views = service.Peers;
         var roomW = scroll.ActualWidth > 50 ? scroll.ActualWidth : 900;
         var roomH = scroll.ActualHeight > 50 ? scroll.ActualHeight : 520;
-        var rings = SuperDropMapPlan.Rings(views.Select(p => (p.Slot, p.Placement)));
+        var rings = SuperDropMapPlan.Rings(views.Select(p => (p.Slot, p.Placement ?? p.LayoutPlace)));
         shrink = SuperDropMapPlan.Shrink(rings, roomW, roomH);
         var geometry = new SuperDropArrangement(shrink);
         service.Geometry = geometry;
