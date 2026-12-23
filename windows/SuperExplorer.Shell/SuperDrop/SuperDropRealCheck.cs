@@ -6,7 +6,7 @@ namespace SuperExplorer.Shell.SuperDrop;
 /// <summary>What <see cref="SuperDropRealCheck"/> saw. Nothing in it is a network's name, an address, a key or another computer's name.</summary>
 public sealed record SuperDropRealCheckResult(
     string NetworkCategories, int Networks, int LanAddresses, bool Announcing, bool Browsing, string TransportKind, bool ListenerLoopbackOnly,
-    string Firewall, int OthersWithTheTestName, int OtherComputers, string? Problem, double Seconds)
+    string Firewall, int OthersWithTheTestName, int OtherComputers, string? Problem, double Seconds, string Events = "")
 {
     public string ToJson() => JsonSerializer.Serialize(this);
 }
@@ -39,6 +39,8 @@ public static class SuperDropRealCheck
         await using var listener = new SuperDropTlsListener(identity, new SuperDropTlsListenerOptions { LoopbackOnly = true });
         var transport = SuperDropComposition.Transport(isE2E: false, networkFolder: null);
         var seen = new Dictionary<string, SuperDropHello>();
+        var events = new List<string>();
+        if (transport is SuperDropDnsSdTransport dns) dns.Trace += line => { lock (events) events.Add(line); };
         transport.Found += found =>
         {
             if (SuperDropHello.Decode(found.Txt).Hello is { } hello && hello.Id != identity.Id) lock (seen) seen[found.ServiceName] = hello;
@@ -56,13 +58,24 @@ public static class SuperDropRealCheck
             int others, same;
             lock (seen) { others = seen.Count; same = seen.Values.Count(h => h.Name == TestName); }
             return new(categories, networks.Count, lan, status.Announcing, status.Browsing, transport.GetType().Name, true, Describe(firewall), same, others, problem,
-                (DateTime.UtcNow - started).TotalSeconds);
+                (DateTime.UtcNow - started).TotalSeconds, Events: Summary(events));
         }
         finally
         {
             try { await transport.WithdrawAsync(); } catch (Exception e) when (e is not OutOfMemoryException) { }
             await transport.DisposeAsync();
         }
+    }
+
+    /// <summary>The kinds of events the system's DNS-SD gave, counted (what was registered, how many records came, how many resolves worked or failed): no names.</summary>
+    private static string Summary(List<string> events)
+    {
+        lock (events)
+            return string.Join("; ", events.GroupBy(e => e.Split(' ')[0]).Select(g => $"{g.Key}={g.Count()}")
+                .Concat(events.Where(e => e.StartsWith("registered") || e.Contains("failed")).Distinct().Take(4))
+                .Concat([$"distinctServices={events.Where(e => e.StartsWith("resolve")).Select(e => e.Split(' ')[1]).Distinct().Count()}",
+                    $"roads={string.Join("/", events.Where(e => e.StartsWith("resolve") && e.Contains(" road=")).Select(e => e[(e.LastIndexOf("road=", StringComparison.Ordinal) + 5)..]).GroupBy(x => x).Select(g => g.Key + ":" + g.Count()))}",
+                    $"ifs={string.Join("/", events.Where(e => e.Contains(" if=")).Select(e => e.Split(" if=")[1].Split(' ')[0]).GroupBy(x => x).Select(g => g.Key + ":" + g.Count()))}"]));
     }
 
     private static string Describe(SuperDropFirewallFacts f) =>
