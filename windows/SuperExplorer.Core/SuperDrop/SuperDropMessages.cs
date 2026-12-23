@@ -55,14 +55,14 @@ public abstract record SuperDropMessage
         /// <summary>The oldest protocol number still spoken (1 when absent).</summary>
         public int OldestVersion { get; init; } = 1;
         /// <summary><c>resume:1</c> (§13.2).</summary>
-        public bool Resume { get; init; }
+        public bool CanResume { get; init; }
         /// <summary><c>pair:1</c> (§14.2).</summary>
-        public bool Pair { get; init; }
+        public bool CanPair { get; init; }
         /// <summary><c>lines:N</c> (§15.2), 1 … 4.</summary>
         public int Lines { get; init; } = 1;
         public SuperDropHelloSignal Signal { get; init; } = new();
         /// <summary>The number of lines this computer takes for one transfer: more than one only together with <c>resume</c> (§15.2).</summary>
-        public int EffectiveLines => Resume ? Math.Clamp(Lines, 1, 4) : 1;
+        public int EffectiveLines => CanResume ? Math.Clamp(Lines, 1, 4) : 1;
     }
 
     public sealed record Offer(string Id, int Count, int Folders, long Size, int Top, IReadOnlyList<SuperDropOfferItem> Items) : SuperDropMessage
@@ -347,7 +347,7 @@ public static class SuperDropMessages
         var signal = ReadSignal(o);
         return new SuperDropMessage.Hello(versions, name, os)
         {
-            AppVersion = appVersion, OldestVersion = oldest, Resume = TryInt(o, "resume", 1, 1, out _), Pair = TryInt(o, "pair", 1, 1, out _), Lines = lines, Signal = signal,
+            AppVersion = appVersion, OldestVersion = oldest, CanResume = TryInt(o, "resume", 1, 1, out _), CanPair = TryInt(o, "pair", 1, 1, out _), Lines = lines, Signal = signal,
         };
     }
 
@@ -501,8 +501,8 @@ public static class SuperDropMessages
                 fields.Add(("os", Q(h.Os)));
                 if (h.AppVersion is { } av) fields.Add(("av", Q(av)));
                 if (h.OldestVersion > 1) fields.Add(("vmin", h.OldestVersion.ToString(CultureInfo.InvariantCulture)));
-                if (h.Resume) fields.Add(("resume", "1"));
-                if (h.Pair) fields.Add(("pair", "1"));
+                if (h.CanResume) fields.Add(("resume", "1"));
+                if (h.CanPair) fields.Add(("pair", "1"));
                 if (h.Lines > 1) fields.Add(("lines", Math.Min(4, h.Lines).ToString(CultureInfo.InvariantCulture)));
                 if (h.Signal.SignalLine) fields.Add(("sig", "1"));
                 if (h.Signal.Key is { Length: 32 } key) fields.Add(("sk", Q(Convert.ToHexStringLower(key))));

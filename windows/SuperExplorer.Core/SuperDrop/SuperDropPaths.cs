@@ -163,12 +163,12 @@ public sealed class SuperDropList
 
     /// <summary>The accepted entries so far, each with the path it is written under on this system.</summary>
     public IReadOnlyList<SuperDropPlannedEntry> Entries =>
-        _rows.Select((r, i) => new SuperDropPlannedEntry(i, r.Source, r.Path) { DiskPath = r.DiskPath }).ToList();
+        _rows.Select((r, i) => new SuperDropPlannedEntry(i, r.Source, r.Path) { DiskPath = r.DiskPath, Changed = r.Changed }).ToList();
 
     public SuperDropPlannedEntry Planned(int index)
     {
         var r = _rows[index];
-        return new SuperDropPlannedEntry(index, r.Source, r.Path) { DiskPath = r.DiskPath };
+        return new SuperDropPlannedEntry(index, r.Source, r.Path) { DiskPath = r.DiskPath, Changed = r.Changed };
     }
 
     /// <summary>The list indexes of the file entries, in order (what <c>file</c> messages name).</summary>

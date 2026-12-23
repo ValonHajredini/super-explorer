@@ -33,5 +33,12 @@ public sealed record SuperDropPlannedEntry(int Index, SuperDropEntry Entry, stri
     /// <summary>The whole path as it is made on disk when it differs from <see cref="WrittenPath"/>: the true Mac name of this entry or of a folder above it (§12.6); null = the same.</summary>
     public string? DiskPath { get; init; }
 
-    public bool Changed => !string.Equals(Entry.Path, WrittenPath, StringComparison.Ordinal);
+    private readonly bool? _changed;
+
+    /// <summary>The entry's own name was cleaned, shortened or numbered (§11.8). Set by the list checker; a folder above it that changed does not make this one changed. Without the checker: the paths differ.</summary>
+    public bool Changed
+    {
+        get => _changed ?? !string.Equals(Entry.Path, WrittenPath, StringComparison.Ordinal);
+        init => _changed = value;
+    }
 }
