@@ -199,7 +199,7 @@ public sealed partial class BrowserState
     public TabId OpenTab(string path, bool activate = true)
     {
         var source = ActivePane;
-        var tab = new TabState([new PaneState(path, source.ViewMode, source.Sort, source.ShowHidden)]);
+        var tab = new TabState([new PaneState(path, PaneViewModes.IsFolderView(source.ViewMode) ? source.ViewMode : PaneViewModes.List, source.Sort, source.ShowHidden)]);
         tabs.Add(tab);
         if (activate) ActiveTabId = tab.Id;
         return tab.Id;

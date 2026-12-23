@@ -133,9 +133,9 @@ internal static class PreferencesSections
     {
         var store = context.Services.Preferences;
         var choices = new List<(string, string)> { ("same", "Same as the tab it opens from") };
-        choices.AddRange(registry.Views.Items.Where(v => v.Id != PaneViewModes.Terminal).Select(v => (v.Id, v.Label)));
+        choices.AddRange(registry.Views.Items.Where(v => PaneViewModes.IsFolderView(v.Id)).Select(v => (v.Id, v.Label)));
         var radios = Radios(context, "New tabs and windows start in", "settings.default-view", choices.ToArray(),
-            p => p.DefaultView is { } id && registry.Views[id] != null ? id : "same",
+            p => p.DefaultView is { } id && PaneViewModes.IsFolderView(id) && registry.Views[id] != null ? id : "same",
             key =>
             {
                 store.Update(p => p with { DefaultView = key == "same" ? null : key });

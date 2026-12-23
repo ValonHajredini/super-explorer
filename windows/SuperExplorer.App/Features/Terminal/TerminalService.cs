@@ -82,7 +82,7 @@ internal sealed class TerminalService
 
     /// <summary>The window that has this terminal pane.</summary>
     public WindowContext? Owner(PaneId pane) =>
-        windows.FirstOrDefault(w => !w.IsClosed && w.Model.State.Pane(pane) is { ListsFolder: false });
+        windows.FirstOrDefault(w => !w.IsClosed && w.Model.State.Pane(pane) is { IsTerminal: true });
 
     private void Sweep()
     {
