@@ -45,6 +45,11 @@ public class W44_SuperDropMapTests
             Assert.Contains("Desk", elements.WithId("superdrop.me")!.Name);
             Assert.Contains("Visible to everyone", elements.WithId("superdrop.me.state")!.Name);
             Assert.Single(Directory.GetFiles(network.Path, "*.json")); // announced itself, now that it was opened
+            // the address bar names the map, not the folder it was opened from; the status bar says nothing of a folder
+            var bar = await app.WaitUntilAsync("crumb", e => e.Any(x => x.Id.StartsWith("crumb:") && x.Name == "Super Drop"));
+            Assert.DoesNotContain(bar, x => x.Id.StartsWith("crumb:") && x.Name.StartsWith("se-fixture"));
+            Assert.True(string.IsNullOrEmpty(bar.Text("status.volume")), bar.Text("status.volume"));
+            Assert.True(string.IsNullOrEmpty(bar.Text("status.item-count")));
             app.Screenshot("w_44-empty");
         });
     }
@@ -76,6 +81,8 @@ public class W44_SuperDropMapTests
             for (var j = i + 1; j < boxes.Count; j++)
                 Assert.False(boxes[i].IntersectsWith(boxes[j]), $"{i} and {j} overlap: {boxes[i]} {boxes[j]}");
         a.Screenshot("w_44-map");
+        await group[2].WaitUntilStateAsync("two tabs", st => st.Window.Tabs.Count == 2);
+        await Task.Delay(700); // the tab strip of a window that is not in front draws a moment late
         group[2].Screenshot("w_44-map-dark");
         // a computer that quits leaves the map
         await group[1].QuitAsync();

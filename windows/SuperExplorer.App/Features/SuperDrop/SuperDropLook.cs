@@ -29,24 +29,33 @@ public static class SuperDropLook
 
     public static bool IsHighContrast => new Windows.UI.ViewManagement.AccessibilitySettings().HighContrast;
 
-    /// <summary>A system brush by name, in the theme <paramref name="scope"/> is drawn in.</summary>
+    // Windows' own values for the brushes the map uses, light and dark (Fluent's text, card and stroke colours). They are written out because a brush
+    // looked up in code from Application.Resources answers the APP's theme, not the pinned theme of this window (measured: dark window, light text).
+    private static readonly Dictionary<string, (uint Light, uint Dark)> Palette = new()
+    {
+        ["TextFillColorPrimaryBrush"] = (0xE4000000, 0xFFFFFFFF), ["TextFillColorSecondaryBrush"] = (0x9E000000, 0xC5FFFFFF),
+        ["TextFillColorDisabledBrush"] = (0x5C000000, 0x5DFFFFFF), ["CardBackgroundFillColorDefaultBrush"] = (0xB3FFFFFF, 0x0DFFFFFF),
+        ["CardStrokeColorDefaultBrush"] = (0x0F000000, 0x19000000), ["ControlStrokeColorDefaultBrush"] = (0x29000000, 0x30FFFFFF),
+        ["SystemFillColorCautionBrush"] = (0xFF9D5D00, 0xFFFCE100), ["SystemFillColorSuccessBrush"] = (0xFF0F7B0F, 0xFF6CCB5F),
+        ["SystemFillColorCriticalBrush"] = (0xFFC42B1C, 0xFFFF99A4),
+    };
+
+    /// <summary>A brush by its Windows name, in the theme <paramref name="scope"/> is drawn in (the accent colour is the user's; high contrast uses the system's own).</summary>
     public static Brush Brush(FrameworkElement scope, string key)
     {
-        // WinUI's own dictionaries are "Default" (the dark values), "Light" and "HighContrast"
-        string[] themes = scope.ActualTheme == ElementTheme.Dark ? ["Dark", "Default"] : ["Light"];
-        foreach (var theme in themes)
-            if (Find(Application.Current.Resources, theme, key) is Brush found) return found;
+        var dark = scope.ActualTheme == ElementTheme.Dark;
+        if (IsHighContrast)
+        {
+            var settings = new Windows.UI.ViewManagement.UISettings();
+            return new SolidColorBrush(settings.GetColorValue(key.Contains("Accent") ? Windows.UI.ViewManagement.UIColorType.Accent : Windows.UI.ViewManagement.UIColorType.Foreground));
+        }
+        if (key == "AccentFillColorDefaultBrush")
+            return new SolidColorBrush(new Windows.UI.ViewManagement.UISettings().GetColorValue(dark ? Windows.UI.ViewManagement.UIColorType.AccentLight2 : Windows.UI.ViewManagement.UIColorType.AccentDark1));
+        if (Palette.TryGetValue(key, out var pair)) return new SolidColorBrush(FromArgb(dark ? pair.Dark : pair.Light));
         return (Brush)Application.Current.Resources[key];
     }
 
-    private static object? Find(ResourceDictionary dictionary, string theme, string key)
-    {
-        if (dictionary.ThemeDictionaries.TryGetValue(theme, out var themed) && themed is ResourceDictionary inner && inner.TryGetValue(key, out var value)) return value;
-        if (dictionary.TryGetValue(key, out value)) return value;
-        foreach (var merged in dictionary.MergedDictionaries)
-            if (Find(merged, theme, key) is { } found) return found;
-        return null;
-    }
+    private static Color FromArgb(uint v) => Color.FromArgb((byte)(v >> 24), (byte)(v >> 16), (byte)(v >> 8), (byte)v);
 
     public static Brush HueBrush(FrameworkElement scope, int hue, bool grey)
     {

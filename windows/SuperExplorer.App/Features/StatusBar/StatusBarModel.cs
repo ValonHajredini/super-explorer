@@ -252,7 +252,7 @@ internal sealed class StatusBarModel
             var text = StatusText.Selected(selected, shortForm);
             return !shortForm && StatusText.SelectionSizeText(summary) is { } size ? text + " " + size : text;
         }
-        string DriveText(bool shortForm) => room is { } r ? StatusText.Volume(r.Name, r.Free, r.Total, shortForm) ?? "" : "";
+        string DriveText(bool shortForm) => room is { } r && !window.Model.ActivePane.IsSuperDrop ? StatusText.Volume(r.Name, r.Free, r.Total, shortForm) ?? "" : "";
 
         // the other things on the right (the icon-size slider)
         var right = Volume.Parent as StackPanel;
