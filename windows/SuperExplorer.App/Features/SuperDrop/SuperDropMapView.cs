@@ -326,16 +326,19 @@ public sealed class SuperDropMapView : IPaneView
         // the rings stop short of the discs and their words (they run behind nothing)
         var blocks = new List<Windows.Foundation.Rect>
         {
-            new(centre.Cx - SuperDropArrangement.MeWidth / 2 - 10, centre.Cy - 58, SuperDropArrangement.MeWidth + 20, 190),
+            new(centre.Cx - SuperDropArrangement.MeWidth / 2 - 6, centre.Cy - 52, SuperDropArrangement.MeWidth + 12, 178),
         };
-        foreach (var node in nodes.Values) blocks.Add(new(node.Left - 10, node.Top - 8, SuperDropArrangement.NodeWidth + 20, 132));
+        foreach (var node in nodes.Values) blocks.Add(new(node.Left - 6, node.Top - 6, SuperDropArrangement.NodeWidth + 12, 128));
         for (var ring = 1; ring <= rings; ring++)
         {
             var radii = geometry.Radii(ring);
             var piece = new List<Windows.Foundation.Point>();
             void Flush()
             {
-                if (piece.Count > 1)
+                // a leftover piece shorter than about 24 px is a stray dash, not a ring
+                var length = 0.0;
+                for (var i = 1; i < piece.Count; i++) length += Math.Sqrt(Math.Pow(piece[i].X - piece[i - 1].X, 2) + Math.Pow(piece[i].Y - piece[i - 1].Y, 2));
+                if (piece.Count > 1 && length >= 24)
                 {
                     var line = new Polyline { Stroke = SuperDropLook.Brush(root, SuperDropLook.IsHighContrast ? "TextFillColorPrimaryBrush" : "ControlStrokeColorDefaultBrush"), StrokeThickness = 1, IsHitTestVisible = false };
                     foreach (var point in piece) line.Points.Add(point);
