@@ -349,6 +349,9 @@ public sealed class SuperDropEngine : IAsyncDisposable
     {
         lock (_gate)
         {
+            // the id on the wire is the sender's word: two lines may use the same one, and a card must never be answered for another's question
+            var wire = incoming.TransferId;
+            for (var n = 2; _receivers.ContainsKey(incoming.TransferId); n++) incoming.TransferId = wire + "-" + n;
             _incoming.Add(incoming);
             _receivers[incoming.TransferId] = session;
             while (_incoming.Count > 200 && _incoming.FirstOrDefault(i => i.IsFinished) is { } old) { _incoming.Remove(old); _receivers.Remove(old.TransferId); }
