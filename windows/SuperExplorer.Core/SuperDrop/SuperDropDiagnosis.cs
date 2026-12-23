@@ -19,6 +19,8 @@ public sealed record SuperDropDiagnosisFacts
     public SuperDropFact LocalNetworkAllowed { get; init; } = SuperDropFact.Yes;
     /// <summary>3. The firewall blocks connections to this app (Yes = blocks).</summary>
     public SuperDropFact FirewallBlocks { get; init; } = SuperDropFact.No;
+    /// <summary>3a (Windows). A rule blocks this program (the person pressed Cancel on Windows' question, which leaves a block rule for the .exe).</summary>
+    public SuperDropFact FirewallRuleBlocks { get; init; } = SuperDropFact.No;
     /// <summary>3b (Windows only). The network is set to Public.</summary>
     public SuperDropFact PublicNetwork { get; init; } = SuperDropFact.No;
     /// <summary>4. The computer is on a network.</summary>
@@ -133,7 +135,9 @@ public static class SuperDropDiagnosis
         _ => new(SuperDropCheckId.LocalNetwork, SuperDropCheckStatus.Unknown, $"Can’t tell whether this {c} may use your local network."),
     };
 
-    private static SuperDropCheck Firewall(SuperDropDiagnosisFacts f, SuperDropPlatform platform) => f.FirewallBlocks switch
+    private static SuperDropCheck Firewall(SuperDropDiagnosisFacts f, SuperDropPlatform platform) => f.FirewallRuleBlocks == SuperDropFact.Yes
+        ? new(SuperDropCheckId.Firewall, SuperDropCheckStatus.Problem, "A Windows Firewall rule blocks Super Drop (the question was answered with Cancel). Remove the block rule or allow Super Drop.", Fix: SuperDropFix.OpenFirewallSettings)
+        : f.FirewallBlocks switch
     {
         SuperDropFact.No => new(SuperDropCheckId.Firewall, SuperDropCheckStatus.Ok, "The firewall isn’t blocking Super Explorer."),
         SuperDropFact.Yes => new(SuperDropCheckId.Firewall, SuperDropCheckStatus.Problem,

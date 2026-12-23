@@ -197,7 +197,19 @@ public sealed class SuperDropArrangement
 /// <summary>The clone rule (§3.3).</summary>
 public static class SuperDropCloneRule
 {
-    public enum Verdict { MakeNew, Keep, Cloned }
+    public enum Verdict { MakeNew, Keep, Cloned, Off }
+
+    /// <summary>
+    /// The identity file may exist but not open (§3.3, Windows: the DPAPI blob; the hardware identity stands in clear beside it). Unreadable and other
+    /// hardware = a clone (new key, the old file kept aside); unreadable on the same hardware, or with no hardware to compare = off, with a reason.
+    /// </summary>
+    public static Verdict DecideIdentity(bool exists, bool readable, string? storedHardware, string? currentHardware)
+    {
+        if (!exists) return Verdict.MakeNew;
+        if (readable) return Decide(true, storedHardware, currentHardware);
+        var known = !string.IsNullOrEmpty(storedHardware) && !string.IsNullOrEmpty(currentHardware);
+        return known && SuperDropHelloText.AsciiLower(storedHardware!) != SuperDropHelloText.AsciiLower(currentHardware!) ? Verdict.Cloned : Verdict.Off;
+    }
 
     public static Verdict Decide(bool hasKey, string? storedHardware, string? currentHardware)
     {

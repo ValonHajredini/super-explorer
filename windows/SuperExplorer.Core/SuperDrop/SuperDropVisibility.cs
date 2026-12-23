@@ -186,7 +186,11 @@ public static class SuperDropNetworkFingerprint
 public sealed record SuperDropNetworkChoice(string Fingerprint, SuperDropVisibility Mode, DateTimeOffset LastSeen);
 
 /// <summary>What is known about the network this computer is on now.</summary>
-public readonly record struct SuperDropVisibilityState(SuperDropVisibility Mode, bool IsNew, bool IsPending = false);
+public readonly record struct SuperDropVisibilityState(SuperDropVisibility Mode, bool IsNew, bool IsPending = false, bool HiddenByPublicNetwork = false)
+{
+    /// <summary>What the map says when this PC is hidden only because Windows calls the network Public (the choice is right there).</summary>
+    public const string HiddenByPublicText = "Hidden: this network is set to Public in Windows";
+}
 
 /// <summary>
 /// The short list of networks (§16.5): at most 32, the one used longest ago goes first. A damaged entry is dropped, a damaged file is an empty list
@@ -244,16 +248,19 @@ public sealed class SuperDropNetworkBook
         if (links.Count == 0) return new(SuperDropVisibility.Nobody, false);
         var mode = SuperDropVisibility.Everyone;
         var isPending = false;
+        var byCategory = false; // the link that decides the mode got it from Windows' category, not from the person
         foreach (var item in links)
         {
             SuperDropVisibility one;
+            var fromCategory = false;
             if (item.Link.IsPending && !pendingExpired) { one = SuperDropVisibility.Nobody; isPending = true; }
             else if (Choice(item.Link.Fingerprint) is { } c) one = c.Mode;
             else if (item.Link.Fingerprint is null && unknownChoice is { } u) one = u;
-            else one = item.CountsAsPublic ? SuperDropVisibility.Nobody : SuperDropVisibility.Everyone;
-            if (one.Openness() < mode.Openness()) mode = one;
+            else { one = item.CountsAsPublic ? SuperDropVisibility.Nobody : SuperDropVisibility.Everyone; fromCategory = item.CountsAsPublic; }
+            if (one.Openness() < mode.Openness()) { mode = one; byCategory = fromCategory; }
+            else if (one.Openness() == mode.Openness() && !fromCategory) byCategory = false;
         }
-        return new(mode, false, isPending);
+        return new(mode, false, isPending, byCategory && mode == SuperDropVisibility.Nobody);
     }
 
     /// <summary>Remembers the person's choice for this network. No fingerprint = nothing to remember it by.</summary>
