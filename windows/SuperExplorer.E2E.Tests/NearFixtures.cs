@@ -201,7 +201,7 @@ internal sealed class FarRoom : IAsyncDisposable
     public SuperExplorerApp A = null!, B = null!, C = null!;
     public NearRoom.Member Anna = null!, Bob = null!, Carl = null!;
 
-    public static async Task<FarRoom> StartAsync(bool annaTrustsCarl = true, string appearance = "light")
+    public static async Task<FarRoom> StartAsync(bool annaTrustsCarl = true, string appearance = "light", string addresses = "loopback", bool carlTrustsAnna = true)
     {
         var s = new FarRoom();
         var room = s.Room;
@@ -211,8 +211,8 @@ internal sealed class FarRoom : IAsyncDisposable
         NearRoom.Prepare([s.Anna, s.Bob, s.Carl], trustAll: false);
         SuperDropTrusted.Trust(s.Anna.UserData, annaTrustsCarl ? [(s.Bob.Id, "Bob-PC"), (s.Carl.Id, "Carl-PC")] : [(s.Bob.Id, "Bob-PC")]);
         SuperDropTrusted.Trust(s.Bob.UserData, (s.Anna.Id, "Anna-PC"), (s.Carl.Id, "Carl-PC"));
-        SuperDropTrusted.Trust(s.Carl.UserData, annaTrustsCarl ? [(s.Anna.Id, "Anna-PC"), (s.Bob.Id, "Bob-PC")] : [(s.Bob.Id, "Bob-PC")]);
-        var range = new Dictionary<string, string> { ["SE_SUPERDROP_BLUETOOTH_RANGE"] = "6" };
+        SuperDropTrusted.Trust(s.Carl.UserData, annaTrustsCarl && carlTrustsAnna ? [(s.Anna.Id, "Anna-PC"), (s.Bob.Id, "Bob-PC")] : [(s.Bob.Id, "Bob-PC")]);
+        var range = new Dictionary<string, string> { ["SE_SUPERDROP_BLUETOOTH_RANGE"] = "6", ["SE_SUPERDROP_PASSON_ADDRESSES"] = addresses };
         s.A = await SuperExplorerApp.LaunchAsync(room.Files.Path, userData: s.Anna.UserData, appearance: appearance, env: room.Launch(s.Anna, appearance, range).Env);
         s.B = await SuperExplorerApp.LaunchAsync(room.Files.Path, userData: s.Bob.UserData, env: room.Launch(s.Bob, "light", range).Env);
         var c1 = await SuperExplorerApp.LaunchAsync(room.Files.Path, userData: s.Carl.UserData, env: room.Launch(s.Carl, "light", range).Env);

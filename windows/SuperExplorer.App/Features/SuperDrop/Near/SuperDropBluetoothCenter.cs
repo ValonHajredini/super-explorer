@@ -607,7 +607,7 @@ public sealed class SuperDropBluetoothCenter : ISuperDropSignalHost
         _ = Task.Run(async () =>
         {
             var outcome = await SuperDropSignalLines.PullAsync(identity, endpoint, peerId, name, "win", signal, near,
-                s => queue.TryEnqueue(() => PeerSignal(peerId, s)), n => queue.TryEnqueue(() => NearArrived(peerId, n.Entries)), CancellationToken.None).ConfigureAwait(false);
+                s => queue.TryEnqueue(() => PeerSignal(peerId, s)), n => queue.TryEnqueue(() => NearArrived(peerId, n.Entries)), CancellationToken.None, k => queue.TryEnqueue(() => NoteKey(peerId, k))).ConfigureAwait(false);
             queue.TryEnqueue(() => { inFlight.Remove(id); if (outcome == SuperDropSignalOutcome.Done) signalLinesAnswered++; });
         });
     }
@@ -709,6 +709,14 @@ public sealed class SuperDropBluetoothCenter : ISuperDropSignalHost
     }
 
     SuperDropHelloSignal? ISuperDropSignalHost.HelloFor(SuperDropId peer) => HelloFor(peer);
+
+    private void NoteKey(SuperDropId peer, byte[] key)
+    {
+        if (!service.Trust.Book().IsTrusted(peer) || service.Trust.Book().TrustedEntry(peer)?.Key is not null) return;
+        service.Trust.Update(book => { if (book.IsTrusted(peer) && !book.IsBlocked(peer)) book.NoteKey(peer, key); });
+    }
+
+    void ISuperDropSignalHost.PeerKey(SuperDropId peer, byte[] key) => queue.TryEnqueue(() => NoteKey(peer, key));
 
     void ISuperDropSignalHost.PeerSignal(SuperDropId peer, SuperDropHelloSignal signal) => queue.TryEnqueue(() => PeerSignal(peer, signal));
 

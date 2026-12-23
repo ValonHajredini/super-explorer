@@ -81,6 +81,8 @@ public sealed class SuperDropEngineOptions
     public bool AnswerUnknownResumeAsLater { get; init; }
     /// <summary>NB13 (§20.4): takes the lines whose hello says <c>sig:1</c> (a signal line: tokens, keys, <c>near</c>), before any question exists. Null = none are taken.</summary>
     public ISuperDropSignalHost? SignalHost { get; init; }
+    /// <summary>NB16 (§23.8): a ticket the sender presents with its offer. True once, for that sender and that offer: the question is not asked a second time. Null = no tickets.</summary>
+    public Func<SuperDropId, SuperDropMessage.Offer, bool>? TicketSpender { get; init; }
 }
 
 /// <summary>Keeps Windows awake while something is going on.</summary>

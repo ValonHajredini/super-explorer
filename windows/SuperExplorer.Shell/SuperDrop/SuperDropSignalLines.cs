@@ -12,6 +12,8 @@ public interface ISuperDropSignalHost
     SuperDropHelloSignal? HelloFor(SuperDropId peer);
     /// <summary>The other computer's hello told something.</summary>
     void PeerSignal(SuperDropId peer, SuperDropHelloSignal signal);
+    /// <summary>The key the TLS handshake proved for <paramref name="peer"/> (§14.12: a trusted computer's public key is kept from any authenticated line, for NB16).</summary>
+    void PeerKey(SuperDropId peer, byte[] key) { }
     /// <summary>A <c>near</c> arrived on a line this computer answered: take it and return this computer's own (null = none, the other is not trusted).</summary>
     SuperDropMessage.Near? NearAnswer(SuperDropId peer, SuperDropMessage.Near received);
 }
@@ -58,6 +60,7 @@ public static class SuperDropSignalLines
             var mine = new SuperDropMessage.Hello([SuperDropHello.ProtocolVersion], name, os) { Signal = host.HelloFor(line.PeerId) ?? new SuperDropHelloSignal() };
             await SuperDropWire.SendAsync(line, mine, cancel).ConfigureAwait(false);
             host.PeerSignal(line.PeerId, hello.Signal);
+            host.PeerKey(line.PeerId, line.PeerPublicKey);
             using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancel);
             limit.CancelAfter(Seconds);
             while (true)
@@ -78,7 +81,7 @@ public static class SuperDropSignalLines
     /// <summary>Opens a signal line to <paramref name="peer"/> and runs it to its end. <paramref name="near"/> is sent once the other's hello is in (null = none: the line ends then).</summary>
     public static async Task<SuperDropSignalOutcome> PullAsync(
         SuperDropIdentity me, SuperDropEndpoint endpoint, SuperDropId peer, string name, string os, SuperDropHelloSignal signal, SuperDropMessage.Near? near,
-        Action<SuperDropHelloSignal> onPeerSignal, Action<SuperDropMessage.Near> onNear, CancellationToken cancel)
+        Action<SuperDropHelloSignal> onPeerSignal, Action<SuperDropMessage.Near> onNear, CancellationToken cancel, Action<byte[]>? onPeerKey = null)
     {
         SuperDropTlsLine? line = null;
         try
@@ -99,6 +102,7 @@ public static class SuperDropSignalLines
                     case SuperDropMessage.Hello reply:
                         heard = true;
                         onPeerSignal(reply.Signal);
+                        onPeerKey?.Invoke(line.PeerPublicKey);
                         if (near is null) { await line.CloseAsync().ConfigureAwait(false); return SuperDropSignalOutcome.Done; }
                         await SuperDropWire.SendAsync(line, near, limit.Token).ConfigureAwait(false);
                         continue;

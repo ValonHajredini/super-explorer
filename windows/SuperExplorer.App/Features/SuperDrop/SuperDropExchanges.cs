@@ -153,6 +153,7 @@ public sealed partial class SuperDropExchanges
             // a test makes an older or newer computer (§19.5): the protocol numbers it speaks, e.g. "2" or "1,2"
             Protocols = IsE2E && Env("SE_SUPERDROP_PROTOCOLS") is { Length: > 0 } numbers && ParseProtocols(numbers) is { Count: > 0 } list ? list : [1],
             SignalHost = SuperDropBluetoothCenter.For(services),   // NB13: signal lines (§20.4) are taken before any question exists
+            TicketSpender = (sender, offer) => SuperDropPassOnCenter.For(services).SpendTicket(sender, offer),   // NB16: a passed-on question already answered yes
         };
     }
 
@@ -530,7 +531,9 @@ public sealed partial class SuperDropExchanges
     public SuperDropOutgoing? Send(SuperDropId to, IReadOnlyList<string> paths)
     {
         if (engine is null || paths.Count == 0) return null;
-        var outgoing = engine.Send(to, paths);
+        // a computer seen only through others is asked through them (NB16); everyone else is sent to over the network as ever
+        var far = SuperDropService.For(services).Peer(to) is { ReachedThrough: not null };
+        var outgoing = engine.Send(to, paths, far ? SuperDropPassOnCenter.For(services).GateFor(to) : null);
         Watching(outgoing);
         Sync(outgoing);
         return outgoing;

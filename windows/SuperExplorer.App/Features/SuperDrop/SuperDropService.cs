@@ -797,7 +797,8 @@ public sealed partial class SuperDropService
             var lastSeenText = peer.LastSeen is { } seen && peer.ReachedThrough is null && !peer.AnotherNetwork ? SuperDropLastSeen.Text(seen, now) : null;
             string? whyNot = null;
             if (blocked) whyNot = SuperDropSendText.IsBlocked(hello.Name);
-            else if (peer.ReachedThrough is not null) whyNot = SuperDropPassOnText.CannotReach(hello.Name);   // seen through another computer: a file goes over the network only
+            else if (peer.ReachedThrough is not null && !SuperDropPassOnCenter.ExchangeAvailable) whyNot = SuperDropPassOnText.CannotReach(hello.Name);   // seen through another computer: a file goes over the network only
+            else if (peer.ReachedThrough is not null) { }   // asked through the others (NB16); its answer decides the road
             else if (peer.IsOffline) whyNot = $"“{hello.Name}” is not on this network now.";
             else if (peer.AnotherNetwork) whyNot = $"“{hello.Name}” is on another network. Files can’t be sent until both computers are on the same network.";
             else if (incompatible is not null) whyNot = incompatible.Reason(hello.Name);

@@ -589,8 +589,10 @@ internal sealed class SuperDropReceiveSession : SuperDropSession
         _incoming.CanResume = _machine.ResumeAgreed;
         _askedAt = DateTimeOffset.UtcNow;
         Engine.AddIncoming(_incoming, this);
-        Engine.RaiseQuestion(_incoming);
-        if (ask.HasRoom && SuperDropAutoAccept.Applies(peer.Id, book) && _incoming.Question.Answer(SuperDropAnswer.Accept, SuperDropAnswerRoute.Automatic))
+        // NB16: a one-time ticket the person already said yes with (to the passed-on question); spent here, so nobody is asked twice
+        var ticketed = ask.HasRoom && ask.Offer.Ticket.Length > 0 && Options.TicketSpender?.Invoke(peer.Id, ask.Offer) == true;
+        if (!ticketed) Engine.RaiseQuestion(_incoming);
+        if (ask.HasRoom && (ticketed || SuperDropAutoAccept.Applies(peer.Id, book)) && _incoming.Question.Answer(SuperDropAnswer.Accept, SuperDropAnswerRoute.Automatic))
         {
             _incoming.AcceptedWithoutAsking = true;
             EndQuestionHold();
