@@ -30,5 +30,8 @@ public sealed record SuperDropEntry(string Path, SuperDropEntryKind Kind, long S
 /// <summary>An entry the receiver accepted, with the path it is written under on this system (§11), components separated by '/'.</summary>
 public sealed record SuperDropPlannedEntry(int Index, SuperDropEntry Entry, string WrittenPath)
 {
+    /// <summary>The whole path as it is made on disk when it differs from <see cref="WrittenPath"/>: the true Mac name of this entry or of a folder above it (§12.6); null = the same.</summary>
+    public string? DiskPath { get; init; }
+
     public bool Changed => !string.Equals(Entry.Path, WrittenPath, StringComparison.Ordinal);
 }
