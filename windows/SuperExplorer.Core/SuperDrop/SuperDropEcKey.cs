@@ -72,7 +72,8 @@ public sealed class SuperDropEcKey : ISuperDropIdentityKey, IDisposable
     private static ECDiffieHellman ImportPublic(ReadOnlySpan<byte> x963)
     {
         if (x963.Length != 65 || x963[0] != 4) throw new CryptographicException("not a P-256 point");
-        return ECDiffieHellman.Create(new ECParameters { Curve = ECCurve.NamedCurves.nistP256, Q = new ECPoint { X = x963.Slice(1, 32).ToArray(), Y = x963.Slice(33, 32).ToArray() } });
+        try { return ECDiffieHellman.Create(new ECParameters { Curve = ECCurve.NamedCurves.nistP256, Q = new ECPoint { X = x963.Slice(1, 32).ToArray(), Y = x963.Slice(33, 32).ToArray() } }); }
+        catch (Exception e) when (e is ArgumentException or PlatformNotSupportedException) { throw new CryptographicException("not a P-256 point"); }
     }
 
     /// <summary>Does <paramref name="signature"/> (64 bytes, r ‖ s) verify over <paramref name="data"/> for this public key? False for any bad input.</summary>
