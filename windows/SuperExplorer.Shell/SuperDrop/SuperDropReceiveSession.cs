@@ -23,6 +23,9 @@ internal sealed class SuperDropReceiveSession : SuperDropSession
     private IDisposable? _awake;
     private long _lastRaiseTicks;
     private SuperDropReceiveHold? _hold;
+    private SuperDropFileFinisher? _finisher;
+    /// <summary>Files whose last byte has arrived and whose answer (checked, or a disk failure) the machine has not been told yet, in the order they ended.</summary>
+    private readonly Queue<(int Lane, Task<SuperDropFinishResult> Result)> _finishing = new();
 
     public SuperDropReceiveSession(SuperDropEngine engine, SuperDropTlsLine line) : base(engine, line) { }
 
@@ -374,6 +377,7 @@ internal sealed class SuperDropReceiveSession : SuperDropSession
             incoming.Lines = 1;
             incoming.Raise();
         }
+        _finisher = new SuperDropFileFinisher(Math.Clamp(Environment.ProcessorCount, 2, 8));
         _awake = Engine.HoldAwake();
         Engine.NotifyListChanged();
     }
@@ -384,7 +388,7 @@ internal sealed class SuperDropReceiveSession : SuperDropSession
         try
         {
             var planned = _machine.List!.Planned(open.Index);
-            _sinks[lane] = _writer!.OpenFile(planned, open.At);
+            _sinks[lane] = _writer!.OpenFile(planned, open.At, buffered: open.At == 0);
             if (_incoming is { } incoming) { incoming.CurrentFile = planned.WrittenPath; }
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or SuperDropWriteException)
@@ -396,21 +400,37 @@ internal sealed class SuperDropReceiveSession : SuperDropSession
     private async ValueTask CheckFileAsync(SuperDropAction.CheckFile check, int lane)
     {
         if (!_sinks.Remove(lane, out var sink)) { await RunAsync(_machine.Handle(SuperDropReceiveEvent.DiskFailed, lane), lane).ConfigureAwait(false); return; }
-        bool good;
-        try
+        Task<SuperDropFinishResult> result;
+        if (sink.IsBuffered && _finisher is { } finisher)
+            result = await finisher.SubmitAsync(sink, check.Sha256, Stop.Token).ConfigureAwait(false); // a worker hashes, writes and finishes it; the answer comes back in order
+        else
         {
-            using (sink) good = string.Equals(sink.Complete().Sha256, check.Sha256, StringComparison.OrdinalIgnoreCase);
+            SuperDropFinishResult now;
+            try { using (sink) now = string.Equals(sink.Complete().Sha256, check.Sha256, StringComparison.OrdinalIgnoreCase) ? SuperDropFinishResult.Good : SuperDropFinishResult.BadHash; }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or SuperDropWriteException) { now = SuperDropFinishResult.DiskFailed; }
+            result = Task.FromResult(now);
         }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException or SuperDropWriteException)
-        {
-            await RunAsync(_machine.Handle(SuperDropReceiveEvent.DiskFailed, lane), lane).ConfigureAwait(false);
-            return;
-        }
-        if (_incoming is { } incoming) { incoming.FilesDone = _machine.FilesDone + 1; incoming.Bytes = _machine.BytesReceived; }
-        await RunAsync(_machine.Handle(SuperDropReceiveEvent.FileChecked(good), lane), lane).ConfigureAwait(false);
-        if (_incoming is { } done) { done.FilesDone = _machine.FilesDone; MaybeRaise(done); }
+        _finishing.Enqueue((lane, result));
+        if (!result.IsCompleted) _ = result.ContinueWith(_ => Post(DrainFinishedAsync), TaskScheduler.Default);
+        await DrainFinishedAsync().ConfigureAwait(false);
     }
 
+    /// <summary>Tells the machine the answers that are in, strictly in the order the files ended (the machine keeps one queue per line).</summary>
+    private async ValueTask DrainFinishedAsync()
+    {
+        while (_finishing.TryPeek(out var head) && head.Result.IsCompleted)
+        {
+            _finishing.Dequeue();
+            if (Ended || Over) continue;
+            var (lane, task) = head;
+            var outcome = task.IsFaulted ? SuperDropFinishResult.DiskFailed : task.Result;
+            if (outcome == SuperDropFinishResult.Skipped) continue;
+            if (outcome == SuperDropFinishResult.DiskFailed) { await RunAsync(_machine.Handle(SuperDropReceiveEvent.DiskFailed, lane), lane).ConfigureAwait(false); continue; }
+            if (_incoming is { } incoming) { incoming.FilesDone = _machine.FilesDone + 1; incoming.Bytes = _machine.BytesReceived; }
+            await RunAsync(_machine.Handle(SuperDropReceiveEvent.FileChecked(outcome == SuperDropFinishResult.Good), lane), lane).ConfigureAwait(false);
+            if (_incoming is { } done) { done.FilesDone = _machine.FilesDone; MaybeRaise(done); }
+        }
+    }
     private async ValueTask VerifyAsync()
     {
         var list = _machine.List!;
@@ -436,6 +456,7 @@ internal sealed class SuperDropReceiveSession : SuperDropSession
         EndQuestionHold();
         foreach (var sink in _sinks.Values) sink.Dispose();
         _sinks.Clear();
+        if (_finisher is { } workers) { _finisher = null; await Task.Run(workers.Stop).ConfigureAwait(false); } // no worker may still write into the folder that is about to go
         if (outcome.Kind != SuperDropWireOutcomeKind.Paused)
         {
             // what was written is taken away BEFORE anybody is told it is over: a person who sees "Cancelled" finds nothing left
@@ -476,6 +497,8 @@ internal sealed class SuperDropReceiveSession : SuperDropSession
     {
         foreach (var sink in _sinks.Values) sink.Dispose();
         _sinks.Clear();
+        _finisher?.Stop();
+        _finisher = null;
         if (!Ended && _machine?.Outcome is null) _writer?.Abort();
         EndQuestionHold();
         _awake?.Dispose();

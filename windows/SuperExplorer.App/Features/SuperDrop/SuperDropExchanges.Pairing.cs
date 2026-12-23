@@ -56,7 +56,7 @@ public sealed partial class SuperDropExchanges
             if (sentence is null) return;
             pairingNotes[id.Text] = sentence;
         }
-        catch (Exception) when (engine is null || true)
+        catch (Exception)
         {
             // the engine was closed under the call: nothing to show, and never a crash
             return;

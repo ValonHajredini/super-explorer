@@ -101,6 +101,8 @@ public sealed class SuperDropRangeBook
     private readonly Dictionary<SuperDropPairKey, Dictionary<string, (double Metres, int Samples)>> _told = new();
 
     public int SpeakersHeard => _heard.Count;
+    /// <summary>The filter of every speaker heard (its distance, once enough samples came, and how many).</summary>
+    public IReadOnlyDictionary<string, SuperDropRanging.PairFilter> Heard => _heard;
 
     public void Add(string speaker, int rssi)
     {
