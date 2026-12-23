@@ -40,7 +40,6 @@ public sealed class SuperDropMapView : IPaneView
     private bool scheduled, disposed, loaded;
     private double shrink = 1;
     private (double Cx, double Cy) centre;
-    private string signature = "";
 
     public SuperDropMapView(PaneContext pane)
     {
@@ -90,7 +89,7 @@ public sealed class SuperDropMapView : IPaneView
             menu.ShowAt(canvas, args.GetPosition(canvas));
         };
         scroll.SizeChanged += (_, _) => Schedule();
-        root.ActualThemeChanged += (_, _) => { signature = ""; Schedule(); };
+        root.ActualThemeChanged += (_, _) => { Schedule(); };
         root.Loaded += (_, _) => { loaded = true; Schedule(); };
 
         Views.AddOrUpdate(window, this);
@@ -447,9 +446,8 @@ internal sealed class SuperDropNodeView
         Button.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler(OnPressed), true);
         Button.AddHandler(UIElement.PointerMovedEvent, new PointerEventHandler(OnMoved), true);
         Button.AddHandler(UIElement.PointerReleasedEvent, new PointerEventHandler(OnReleased), true);
-        Button.AddHandler(UIElement.PointerCaptureLostEvent, new PointerEventHandler((_, _) => { pressed = false; }), true);
         Button.Click += (_, _) => { if (!dragging) map.Select(id); };
-        Button.GotFocus += (_, _) => { if (service.Selected != id) map.Select(id); };
+        Button.GotFocus += (_, args) => { if (args.OriginalSource is Button { FocusState: not FocusState.Programmatic } && service.Selected != id) map.Select(id); };
         Button.KeyDown += OnKeyDown;
     }
 

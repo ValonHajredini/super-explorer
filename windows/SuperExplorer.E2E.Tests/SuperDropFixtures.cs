@@ -40,3 +40,22 @@ internal static class SuperDropFixtures
         app.WaitUntilStateAsync("sees " + string.Join(", ", names), s =>
             s.Feature("superdrop").GetProperty("peers").EnumerateArray().Select(p => p.GetProperty("name").GetString()!).Order().SequenceEqual(names.Order()));
 }
+
+/// <summary>Computers that trust each other: each is launched once to make its key, then the trust files are written and they come back with the same user data.</summary>
+internal static class SuperDropTrusted
+{
+    public static async Task<string> MakeIdentity(Fixture network, Fixture files, string name, string userData)
+    {
+        await using var app = await SuperExplorerApp.LaunchAsync(files.Path, userData: userData, env: SuperDropFixtures.Computer(network, files, name).Env);
+        await app.OpenMap();
+        return (await app.Drop()).MyId();
+    }
+
+    public static void Trust(string userData, params (string Id, string Name)[] trusted)
+    {
+        var folder = Path.Combine(userData, "settings");
+        Directory.CreateDirectory(folder);
+        var items = string.Join(",", trusted.Select(t => $"{{\"id\":\"{t.Id}\",\"name\":\"{t.Name}\",\"since\":1700000000}}"));
+        File.WriteAllText(Path.Combine(folder, "superdrop-trust.json"), $"{{\"trusted\":[{items}],\"blocked\":[]}}");
+    }
+}

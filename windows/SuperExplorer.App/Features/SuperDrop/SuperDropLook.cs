@@ -32,8 +32,10 @@ public static class SuperDropLook
     /// <summary>A system brush by name, in the theme <paramref name="scope"/> is drawn in.</summary>
     public static Brush Brush(FrameworkElement scope, string key)
     {
-        var theme = scope.ActualTheme == ElementTheme.Dark ? "Dark" : "Light";
-        if (Find(Application.Current.Resources, theme, key) is Brush found) return found;
+        // WinUI's own dictionaries are "Default" (the dark values), "Light" and "HighContrast"
+        string[] themes = scope.ActualTheme == ElementTheme.Dark ? ["Dark", "Default"] : ["Light"];
+        foreach (var theme in themes)
+            if (Find(Application.Current.Resources, theme, key) is Brush found) return found;
         return (Brush)Application.Current.Resources[key];
     }
 

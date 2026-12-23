@@ -24,11 +24,11 @@ public sealed class SuperDropFeature : Feature
             return null;
         }));
 
-        app.SidebarSections.Add(new SidebarSectionContribution("superdrop", 12, null, window => Task.FromResult<IReadOnlyList<SidebarItem>>(
+        app.SidebarSections.Add(new SidebarSectionContribution("superdrop", 12, "Nearby", window => Task.FromResult<IReadOnlyList<SidebarItem>>(
         [
             new SidebarItem("superdrop", "Super Drop")
             {
-                Glyph = "\uE702", ToolTip = "See the computers around you and send them files",
+                Glyph = "\uE701", ToolTip = "See the computers around you and send them files",
                 IsCurrent = window.Model.ActivePane.IsSuperDrop,
                 // the sidebar selects the current row by itself, which "activates" it: it must then do nothing
                 Activate = () => window.Model.ActivePane.IsSuperDrop ? Task.CompletedTask : SuperDropActions.OpenAsync(window),
