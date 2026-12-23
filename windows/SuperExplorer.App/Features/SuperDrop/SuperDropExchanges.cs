@@ -39,7 +39,7 @@ public sealed partial class SuperDropExchanges
     private readonly DispatcherQueue queue;
     private readonly TransferCenter center;
     private readonly List<WindowContext> windows = [];
-    private readonly Dictionary<string, Row> rows = [];
+    private readonly Dictionary<SuperDropTransferBase, Row> rows = new(ReferenceEqualityComparer.Instance); // by the object: a send gets its id only after it began
     private readonly HashSet<object> watching = [];
     private readonly HashSet<string> recorded = [];
     private SuperDropService? service;
@@ -192,6 +192,7 @@ public sealed partial class SuperDropExchanges
 
     private sealed class Row
     {
+        public readonly string Key = "sd-" + Guid.NewGuid().ToString("N");
         public ExternalTransfer? External;
         public TransferRate Rate = new();
         public bool Journaled, Settled, Notified;
@@ -202,7 +203,7 @@ public sealed partial class SuperDropExchanges
 
     private Row RowOf(SuperDropTransferBase transfer)
     {
-        if (!rows.TryGetValue(transfer.TransferId, out var row)) rows[transfer.TransferId] = row = new Row();
+        if (!rows.TryGetValue(transfer, out var row)) rows[transfer] = row = new Row();
         return row;
     }
 
@@ -275,7 +276,7 @@ public sealed partial class SuperDropExchanges
         var state = Describe(t, row, over);
         if (row.External is null || row.External.IsDismissed)
         {
-            row.External = center.BeginExternal(t.TransferId, state, () => engine?.Cancel(t.TransferId), Math.Max(1, t.TotalBytes));
+            row.External = center.BeginExternal(row.Key, state, () => engine?.Cancel(t.TransferId), Math.Max(1, t.TotalBytes));
             if (over) row.External.Stay(state);
             return;
         }
@@ -338,7 +339,7 @@ public sealed partial class SuperDropExchanges
             waiting = true;
             line = IsNoContact(t) ? $"No contact with {peer} for 24 hours" : $"Paused — waiting for {peer}";
             actions.Add(new ExternalAction("Try again", () => engine?.TryAgain(t.TransferId)));
-            if (IsNoContact(t)) actions.Add(new ExternalAction("Remove", () => engine?.Remove(t.TransferId)));
+            if (IsNoContact(t)) actions.Add(new ExternalAction("Remove", () => { engine?.Remove(t.TransferId); row.External?.Dismiss(); }));
         }
         else if (t is SuperDropOutgoing { State: SuperDropOutgoingState.Preparing }) line = "Preparing…";
         else if (t is SuperDropOutgoing { State: SuperDropOutgoingState.Waiting } w)

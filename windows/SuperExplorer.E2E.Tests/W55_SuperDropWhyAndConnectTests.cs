@@ -58,7 +58,8 @@ public class W55_SuperDropWhyAndConnectTests
         Assert.Contains("Nothing answered", await Connect("127.0.0.1:9"));
         await anna.SeesExactly();
 
-        Assert.Contains("ok", await Connect(typed));
+        var said = await Connect(typed);
+        Assert.True(said.Contains("ok"), said + "\n" + (await office.StateAsync()).Feature("superdrop").GetProperty("engine").ToString() + "\n" + office.LogTail(30));
         var state = await anna.WaitUntilStateAsync("on the map", s => s.Feature("superdrop").GetProperty("peers").EnumerateArray().Any(p => p.GetProperty("id").GetString() == officeId), TimeSpan.FromSeconds(20));
         var peer = state.Feature("superdrop").GetProperty("peers").EnumerateArray().First(p => p.GetProperty("id").GetString() == officeId);
         Assert.Contains("Added by address", peer.GetProperty("subtitle").GetString());
