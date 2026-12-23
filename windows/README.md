@@ -854,3 +854,7 @@ the app's, and **Explorer does not show them**.
   files and the "no streams" path through an injected check — `TagFiles.SupportOverride` — and the e2e `refuse-drive` stand-in; what the real
   volume check answers for FAT is only covered by the file-system-name rule `TagSupport.ForFileSystem`); ReFS; a network share; the tag dots
   with Windows high-contrast themes; how Explorer's own copy to another NTFS volume treats a stream on a very old Windows 10 build.
+
+## Super Drop tray helper (w_56)
+
+`SuperExplorer.exe --superdrop-helper` receives files while the app is closed: no window, no WinUI, a tray icon with a menu (questions with Accept / Decline, Open Super Explorer, Super Drop settings, Turn off). It exists only when the person turns on Settings ▸ Super Drop ▸ "Receive files when Super Explorer is closed" (off by default), which writes the helper's own value (`Super Explorer Super Drop`) in the current user's Run key. Hand-over is three exclusive lock files in `<user data>\superdrop\` (`app.lock`, `announcing.lock`, `helper.lock`; Windows drops them with the process) plus a named event; the app has priority and the helper stops its transport before it releases `announcing.lock`. Under `SE_E2E` the Run key is the file `e2e-helper-run.json` and the helper has its own pipe (`SE_E2E_SOCKET`; an app passes `SE_SUPERDROP_HELPER_PIPE` on to the helper it starts). The uninstaller's `--remove-folder-handler` removes the value and asks the helper to leave. Not done here: w_59 (the helper's radio watch, signal window and cache).

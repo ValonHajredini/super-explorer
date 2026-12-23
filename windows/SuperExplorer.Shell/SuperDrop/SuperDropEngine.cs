@@ -116,6 +116,20 @@ public sealed class SuperDropEngine : IAsyncDisposable
         finally { Interlocked.Decrement(ref _incomingLines); }
     }
 
+    /// <summary>
+    /// Stops taking new lines and leaves what is already going on to finish (the helper going quiet because the app came up, w_56). The port is let go; sessions that
+    /// were accepted carry on until they end or <see cref="DisposeAsync"/>.
+    /// </summary>
+    public async Task StopListeningAsync()
+    {
+        var listener = _listener;
+        if (listener is null) return;
+        _listener = null;
+        await listener.DisposeAsync().ConfigureAwait(false);
+        if (_acceptLoop is not null) { try { await _acceptLoop.ConfigureAwait(false); } catch (Exception) { } }
+        _acceptLoop = null;
+    }
+
     /// <summary>Quit: every transfer that was accepted becomes a pause on both sides (§13.3) and the lines close. Finished when records are written.</summary>
     public Task PauseAllAsync() => Task.CompletedTask;
 
