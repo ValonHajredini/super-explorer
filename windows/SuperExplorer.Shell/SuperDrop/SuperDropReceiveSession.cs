@@ -433,6 +433,12 @@ internal sealed class SuperDropReceiveSession : SuperDropSession
         EndQuestionHold();
         foreach (var sink in _sinks.Values) sink.Dispose();
         _sinks.Clear();
+        if (outcome.Kind != SuperDropWireOutcomeKind.Paused)
+        {
+            // what was written is taken away BEFORE anybody is told it is over: a person who sees "Cancelled" finds nothing left
+            if (outcome.Kind != SuperDropWireOutcomeKind.Done && _writer is { } writer) await Task.Run(writer.Abort).ConfigureAwait(false);
+        }
+        else _writer?.Dispose();
         var peer = _peer;
         if (_incoming is { } incoming)
         {
@@ -452,11 +458,6 @@ internal sealed class SuperDropReceiveSession : SuperDropSession
             incoming.Question.Withdraw();
             incoming.Raise();
         }
-        if (outcome.Kind != SuperDropWireOutcomeKind.Paused)
-        {
-            if (outcome.Kind != SuperDropWireOutcomeKind.Done) _writer?.Abort();
-        }
-        else _writer?.Dispose();
         _awake?.Dispose();
         _awake = null;
         Engine.NotifyListChanged();
