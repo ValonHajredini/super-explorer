@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using Microsoft.UI.Dispatching;
+using Microsoft.UI.Xaml;
 using SuperExplorer.App.Model;
 using SuperExplorer.App.Services;
 using SuperExplorer.Core;
@@ -69,8 +70,12 @@ public sealed class TransferCenter
     private readonly List<Transfer> transfers = [];
     private readonly List<WindowContext> contexts = [];
     private readonly Dictionary<nint, (TaskbarState State, int Permille)> onTaskbar = [];
+    private readonly List<ExternalTransfer> externals = [];
+    private readonly List<TransferQuestion> questions = [];
+    private readonly List<Action> pauseHooks = [];
     private DispatcherQueueTimer? timer;
     private int last;
+    private int questionVersion;
 
     private TransferCenter(AppServices services) => this.services = services;
 
@@ -80,6 +85,12 @@ public sealed class TransferCenter
     /// <summary>Running and waiting, in the order they started.</summary>
     public IReadOnlyList<Transfer> All => transfers;
     public IReadOnlyList<Transfer> Visible => transfers.Where(t => t.IsVisible).ToList();
+    /// <summary>The rows of other owners (Super Drop's network transfers), in the order they came; shown at once.</summary>
+    public IReadOnlyList<ExternalTransfer> Externals => externals;
+    /// <summary>Questions at the top of the list, oldest first.</summary>
+    public IReadOnlyList<TransferQuestion> Questions => questions;
+    /// <summary>How many times the app closed with pause hooks to tell (tests).</summary>
+    public int PausesRun { get; private set; }
     /// <summary>How many were ever shown (tests: a quick copy never is).</summary>
     public int ShownCount { get; private set; }
     public TaskbarState TaskbarState { get; private set; }
@@ -104,6 +115,17 @@ public sealed class TransferCenter
             return done / total;
         }
     }
+
+    /// <summary>
+    /// How far along everything running is, files on this disk and external rows together; null when any has no honest percentage or
+    /// nothing runs. A row that stays is not running.
+    /// </summary>
+    public double? RingFraction => TransferText.Overall(
+        Visible.Where(t => !t.Snapshot.IsWaiting).Select(t => (t.Fraction, Math.Max(1, t.Snapshot.BytesTotal ?? 1)))
+            .Concat(externals.Where(e => e.Phase == ExternalPhase.Running && !e.State.Waiting).Select(e => (e.State.Fraction, e.Weight))));
+
+    /// <summary>Is a bar going: a copy on this disk that is shown, or an external row that runs?</summary>
+    public bool IsWorking => Visible.Count > 0 || externals.Any(e => e.Phase == ExternalPhase.Running);
 
     /// <summary>A tab whose window's taskbar button shows the progress.</summary>
     internal void Follow(WindowContext context)
@@ -157,11 +179,58 @@ public sealed class TransferCenter
         }
     }
 
+    /// <summary>Cancel of a row: a copy on this disk stops at its next chunk, an external row tells its owner.</summary>
     public void Cancel(int id)
     {
+        if (externals.FirstOrDefault(e => e.Id == id) is { } external) { external.RequestCancel(); return; }
         transfers.FirstOrDefault(t => t.Id == id)?.Tracker.Cancel();
         Beat();
     }
+
+    /// <summary>
+    /// A row for something that is not a copy on this disk. <paramref name="cancel"/> null = no Cancel button;
+    /// <paramref name="weight"/> is its size in bytes for the ring. A second row with the same key replaces the first.
+    /// </summary>
+    public ExternalTransfer BeginExternal(string key, ExternalState state, Action? cancel = null, long weight = 1)
+    {
+        externals.RemoveAll(e => e.Key == key);
+        var external = new ExternalTransfer(this, ++last, key, state, cancel, weight);
+        externals.Add(external);
+        Changed?.Invoke();
+        return external;
+    }
+
+    internal void ExternalChanged() => Changed?.Invoke();
+
+    internal void Remove(ExternalTransfer external)
+    {
+        externals.Remove(external);
+        Changed?.Invoke();
+    }
+
+    /// <summary>
+    /// Shows a question at the top of the list (a second one with the same key replaces the first). <paramref name="make"/> builds
+    /// the element once for each window's list; it is asked again when the question is set again.
+    /// </summary>
+    public void SetQuestion(string key, Func<FrameworkElement> make)
+    {
+        var version = ++questionVersion;
+        var at = questions.FindIndex(q => q.Key == key);
+        if (at >= 0) questions[at] = new TransferQuestion(key, make, version);
+        else questions.Add(new TransferQuestion(key, make, version));
+        Changed?.Invoke();
+    }
+
+    public void RemoveQuestion(string key)
+    {
+        if (questions.RemoveAll(q => q.Key == key) > 0) Changed?.Invoke();
+    }
+
+    /// <summary>
+    /// Called when the last window closes, where file transfers are cancelled: for what must not be cancelled but paused (Super Drop's
+    /// transfers, whose other computer may continue them). Kept for the life of the app.
+    /// </summary>
+    public void AddPauseHook(Action hook) => pauseHooks.Add(hook);
 
     /// <summary>
     /// The app is closing: every transfer stops at its next chunk. The engine's threads are foreground threads, so the process
@@ -170,6 +239,8 @@ public sealed class TransferCenter
     public void CancelAll()
     {
         timer?.Stop();
+        PausesRun++;
+        foreach (var hook in pauseHooks.ToList()) hook(); // external rows are never cancelled here: their owners pause them
         foreach (var transfer in transfers.ToList())
         {
             services.Log.Write($"transfer {transfer.Id} cancelled: the app is closing");
