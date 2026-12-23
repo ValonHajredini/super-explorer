@@ -47,5 +47,7 @@
     <Content Include="Assets\SuperExplorer.ico" CopyToOutputDirectory="PreserveNewest" />
     <!-- The terminal: xterm.js (MIT, licences beside it) and our page, served to its WebView2 from here. -->
     <Content Include="Assets\terminal\**" CopyToOutputDirectory="PreserveNewest" />
+    <!-- Licences that must travel with the app: Super Drop's TLS 1.3 (Bouncy Castle, MIT). -->
+    <Content Include="Assets\licenses\**" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>
