@@ -407,4 +407,55 @@ public class W56_SuperDropTrayHelperTests
         Assert.True(await helper.WaitForExitAsync(TimeSpan.FromSeconds(10)), "the helper was asked to leave");
         Assert.True(IsFree(HelperLock(data)));
     }
+
+    [Fact]
+    public async Task AFileTheHelperIsReceivingSurvivesTheSenderQuittingAndArrivesWhole()
+    {
+        await using var kit = new Kit();
+        var (dataA, homeA) = kit.Folders("A");
+        var (dataB, homeB) = kit.Folders("B");
+        var big = Path.Combine(kit.Files.Path, "big.bin");
+        var payload = new byte[400 * 1024 * 1024];
+        new Random(7).NextBytes(payload.AsSpan(0, 64 * 1024)); // not all zeros; the rest is cheap to make
+        File.WriteAllBytes(big, payload);
+        var expected = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(payload));
+        payload = [];
+
+        var app = await kit.App("Anna-PC", dataA, homeA, withHelperPipe: true);
+        string idA;
+        try { idA = await TurnOn(app); } finally { await app.QuitAsync(); }
+        await using var helper = await SuperDropHelperApp.AttachAsync(kit.HelperPipe);
+        await helper.WaitUntilAsync("announcing", s => s.GetProperty("network").GetString() == "announcing");
+
+        var bob = await kit.App("Bob-PC", dataB, homeB, withHelperPipe: false);
+        string transfer;
+        try
+        {
+            await bob.OpenMap();
+            await bob.SeesExactly("Anna-PC");
+            await bob.ClickAsync("superdrop.peer:" + idA);
+            File.WriteAllText(Path.Combine(bob.UserData, "e2e-superdrop-pick.json"), JsonSerializer.Serialize(new { paths = new[] { big } }));
+            Assert.True(await bob.CommandAsync("superdrop.send-files"));
+            var asked = await helper.WaitUntilAsync("a question", s => s.GetProperty("questions").GetArrayLength() == 1);
+            transfer = asked.GetProperty("questions")[0].GetProperty("id").GetString()!;
+            await helper.PressAsync("accept:" + transfer);
+            await helper.WaitUntilAsync("some of it arrived", s => s.GetProperty("incoming").EnumerateArray().Any(t => t.GetProperty("bytes").GetInt64() > 20 * 1024 * 1024
+                && t.GetProperty("state").GetString() != "saved"), TimeSpan.FromSeconds(60));
+        }
+        finally { await bob.QuitAsync(); } // the sender goes away in the middle: both sides pause
+
+        var paused = await helper.WaitUntilAsync("the transfer is paused, not lost", t => t.GetProperty("incoming").EnumerateArray().Any(i => i.GetProperty("state").GetString() is "paused" or "nocontact"), TimeSpan.FromSeconds(30));
+        Assert.DoesNotContain(paused.GetProperty("incoming").EnumerateArray(), i => i.GetProperty("state").GetString() == "saved");
+        var bob2 = await kit.App("Bob-PC", dataB, homeB, withHelperPipe: false); // the sender is back: it continues where it stopped
+        try
+        {
+            await bob2.OpenMap();
+            await helper.WaitUntilAsync("it arrived", s => s.GetProperty("incoming").EnumerateArray().Any(t => t.GetProperty("state").GetString() == "saved"), TimeSpan.FromSeconds(120));
+        }
+        finally { await bob2.QuitAsync(); }
+        var landed = Path.Combine(homeA.Path, "Downloads", "big.bin");
+        Assert.True(File.Exists(landed));
+        Assert.Equal(expected, Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(landed))));
+        Assert.True(File.Exists(Path.Combine(dataA.Path, "superdrop", "helper-state", "staging.json")) || Directory.Exists(Path.Combine(dataA.Path, "superdrop", "helper-state"))); // its own records, never the app's
+    }
 }
