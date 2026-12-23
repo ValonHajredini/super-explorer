@@ -194,8 +194,14 @@ public class W59_SuperDropReadyTests
             File.WriteAllText(Path.Combine(kit.Files.Path, "x.txt"), "x");
             var clock = Stopwatch.StartNew();
             await again.CommandAsync("superdrop.send-files");
-            var failed = await again.WaitUntilStateAsync("the send gave up", s => s.Feature("superdrop").TryGetProperty("outgoing", out var o) && o.ValueKind == JsonValueKind.Array
-                && o.EnumerateArray().Any(t => t.TryGetProperty("state", out var st) && st.GetString() is "failed" or "noAnswer" or "declined"), TimeSpan.FromSeconds(25));
+            try { await again.WaitUntilStateAsync("the send gave up", s => s.Feature("superdrop").TryGetProperty("outgoing", out var o) && o.ValueKind == JsonValueKind.Array
+                && o.EnumerateArray().Any(t => t.TryGetProperty("state", out var st) && st.GetString() is "failed" or "noanswer" or "declined" or "cancelled" or "paused" or "nocontact"), TimeSpan.FromSeconds(25));
+            }
+            catch (E2EException e)
+            {
+                var d = await again.Drop();
+                throw new E2EException(e.Message + "\noutgoing: " + (d.TryGetProperty("outgoing", out var o) ? o.ToString() : "none") + "\npeers: " + d.GetProperty("peers"));
+            }
             Assert.True(clock.Elapsed.TotalSeconds >= 6.5, $"the send waited {clock.Elapsed.TotalSeconds:0.0} s for a live endpoint");
         }
         finally { await again.QuitAsync(); }

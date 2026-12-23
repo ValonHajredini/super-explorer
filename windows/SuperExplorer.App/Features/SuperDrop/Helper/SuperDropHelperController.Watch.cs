@@ -37,7 +37,7 @@ internal sealed partial class SuperDropHelperController
         if (deleteCache) HelperWatch.DeleteFiles(SuperDropFolder);
     }
 
-    private partial object? WatchState() => watch?.State() ?? new { running = false };
+    private partial object? WatchState() => watch?.State() ?? new { running = false, radio = (string?)null, window = "none", listening = false, bursts = 0, strangers = 0 };
 
     private partial object? TestCommandOfTheWatch(string command, JsonElement request)
     {
