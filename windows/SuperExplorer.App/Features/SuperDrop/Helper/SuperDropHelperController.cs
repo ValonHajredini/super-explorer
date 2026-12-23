@@ -220,6 +220,7 @@ internal sealed partial class SuperDropHelperController
         network = NetworkState.Announcing;
         announcedMode = null;
         ReannounceIfChanged();
+        AttachNetwork(transport);
     }
 
     private ISuperDropTransport MakeTransport()
@@ -310,6 +311,7 @@ internal sealed partial class SuperDropHelperController
             quiet.DisposeAsync().AsTask().GetAwaiter().GetResult();
         }
         old?.StopListeningAsync().GetAwaiter().GetResult();
+        QuietTheWatch(); // the radio too goes before the name is let go (§22.6)
         announcingLock.Unlock();
         network = NetworkState.Stopped;
         announcedMode = null;
