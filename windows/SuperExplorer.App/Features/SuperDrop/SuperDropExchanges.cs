@@ -18,6 +18,8 @@ public interface ISuperDropNotifier
     void Remove(string transferId);
     /// <summary>Files arrived while nobody looked, or could not be saved.</summary>
     void Outcome(SuperDropIncoming incoming, string title, string detail, string? showPath);
+    /// <summary>A trusted computer's files are taken without a question (§16.7): the person is told.</summary>
+    void Receiving(SuperDropIncoming incoming);
     string Name { get; }
 }
 
@@ -142,12 +144,16 @@ public sealed partial class SuperDropExchanges
             PreferredPort = owner.WantedPort, // §19.3: the default port first for a computer that shows itself, any port for "Nobody"
             AppVersion = AppInfo.VersionOf(System.Reflection.Assembly.GetEntryAssembly() ?? typeof(SuperDropExchanges).Assembly).Version,
             Volume = IsE2E ? VolumeStandIn() : null,
+            // a test makes an older or newer computer (§19.5): the protocol numbers it speaks, e.g. "2" or "1,2"
+            Protocols = IsE2E && Env("SE_SUPERDROP_PROTOCOLS") is { Length: > 0 } numbers && ParseProtocols(numbers) is { Count: > 0 } list ? list : [1],
             SignalHost = SuperDropBluetoothCenter.For(services),   // NB13: signal lines (§20.4) are taken before any question exists
         };
     }
 
     /// <summary>What this app says it can do (brief, "capabilities are earned"): only what the session layer completely does.</summary>
     private static SuperDropEngineCapabilities Capabilities() => SuperDropEngineCapabilities.Default; // pairing is earned; resume and lines when the sessions lane finishes them
+
+    private static List<int> ParseProtocols(string text) => [.. text.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Select(t => int.TryParse(t, out var n) && n > 0 ? n : 0).Where(n => n > 0)];
 
     private Func<string, SuperDropVolumeFacts>? VolumeStandIn()
     {
@@ -243,6 +249,7 @@ public sealed partial class SuperDropExchanges
         var accepted = t.AcceptedWithoutAsking || t.Question.Answered == SuperDropAnswer.Accept || t.State is SuperDropIncomingState.Receiving or SuperDropIncomingState.Saved
             or SuperDropIncomingState.Paused or SuperDropIncomingState.NoContact;
         if (accepted) Show(t, row);
+        if (t.AcceptedWithoutAsking && !row.Notified) { row.Notified = true; Notifier.Receiving(t); }
         if (t.State == SuperDropIncomingState.Saved && !row.Journaled)
         {
             row.Journaled = true;
@@ -434,7 +441,19 @@ public sealed partial class SuperDropExchanges
     /// <summary>A second notification only for a person who has not seen it happen (§ NB3).</summary>
     private bool Quiet() => SuperDropNotificationRules.NotifyOutcome(appIsActive: AppActive(), hasWindow: windows.Any(w => !w.IsClosed));
 
-    internal Func<bool> ActiveProbe { get; set; } = () => true;
+    /// <summary>Is one of this app's windows the one in front? Under a test the app always says yes (a test moves it by <c>superdrop.test.app-inactive</c>); a real run asks Windows.</summary>
+    internal Func<bool> ActiveProbe { get; set; } = () => IsE2EProcess || ForegroundIsThisApp();
+
+    private static bool IsE2EProcess => Environment.GetEnvironmentVariable("SE_E2E") == "1";
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern nint GetForegroundWindow();
+    [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(nint window, out uint processId);
+
+    private static bool ForegroundIsThisApp()
+    {
+        var front = GetForegroundWindow();
+        return front != 0 && GetWindowThreadProcessId(front, out var pid) != 0 && pid == (uint)Environment.ProcessId;
+    }
     private bool AppActive() => ActiveProbe();
 
     // ---- history (§18.4)
@@ -532,6 +551,7 @@ internal sealed class SuperDropNoNotifier : ISuperDropNotifier
     public void Question(SuperDropIncoming incoming, string? code) { }
     public void Remove(string transferId) { }
     public void Outcome(SuperDropIncoming incoming, string title, string detail, string? showPath) { }
+    public void Receiving(SuperDropIncoming incoming) { }
 }
 
 internal static class SuperDropStateWords

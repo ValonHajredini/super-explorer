@@ -61,6 +61,16 @@ public abstract class SuperDropNotifierBase : ISuperDropNotifier
         Deliver(content);
     }
 
+    /// <summary>§16.7: "Accept without asking" says "Receiving 3 items from “OFFICE-PC”" (Show, Cancel) where a question would have been.</summary>
+    public void Receiving(SuperDropIncoming incoming)
+    {
+        if (Authorization != SuperDropNotificationAuthorization.Allowed) return;
+        var peer = SuperDropExchanges.Plain(incoming.Peer.Name);
+        var offer = incoming.Offer;
+        var what = offer is null ? "files" : offer.Count == 1 ? offer.Name : offer.Count + " items";
+        Deliver(SuperDropNotificationContent.Receiving(peer, incoming.Peer.Id.Text, incoming.TransferId, what, "Accepted without asking"));
+    }
+
     public void Outcome(SuperDropIncoming incoming, string title, string detail, string? showPath)
     {
         if (Authorization != SuperDropNotificationAuthorization.Allowed) return;
