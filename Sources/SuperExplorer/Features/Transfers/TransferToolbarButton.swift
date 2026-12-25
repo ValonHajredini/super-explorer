@@ -1,4 +1,5 @@
 import AppKit
+import SuperExplorerCore
 
 /// The toolbar's transfers button: a progress ring (the `progress.indicator` symbol with its value set from everything that is running)
 /// that is there only while a transfer is shown, like Safari's downloads button. Pressing it opens the popover with the list.

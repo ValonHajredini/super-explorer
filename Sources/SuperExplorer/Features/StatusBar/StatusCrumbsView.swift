@@ -6,6 +6,9 @@ import SwiftUI
 /// button that opens it (the folder you came from stays selected, as Up does); the item itself is plain text. When the room runs
 /// out the path shortens from the LEFT — "… › Projects › notes.md" — the "…" being a menu of the folders it swallowed; the folder
 /// the item is in and the item itself always stay.
+///
+/// **The row stays while its path changes** (X28; no `.id`): an arrow key that walks the files of a folder changes the last name and
+/// nothing else. It used to make every folder's button and the "…" menu anew, twice (once to measure), for every key.
 struct StatusCrumbsView: View {
     let context: WindowContext
 
@@ -17,8 +20,6 @@ struct StatusCrumbsView: View {
                 context: context, paneID: pane.id, target: target,
                 folders: Crumbs.folders(of: target.parentFolder, rootName: boot)
             )
-            // a new path is measured afresh (its crumbs are other views with other widths)
-            .id(target)
         }
     }
 }
@@ -33,10 +34,12 @@ private struct StatusCrumbsRow: View {
     /// Space between two items; the chevron after a folder is part of the item.
     private static let gap: CGFloat = 0
 
-    /// Natural width of every item (key = its index, the item's own name last; `ellipsisKey` = the "…" item), from the hidden copy.
-    @State private var widths: [Int: CGFloat] = [:]
+    /// A piece of the row. Each keeps its view while the path changes, so each has a width of its own to keep.
+    fileprivate enum Piece: Hashable { case ellipsis, folder(Int), name }
+
+    /// The natural width of every piece, from the hidden copy. (Folders that a shorter path no longer has stay in here, unread.)
+    @State private var widths: [Piece: CGFloat] = [:]
     @State private var available: CGFloat = 0
-    private static let ellipsisKey = -1
 
     var body: some View {
         let hidden = hiddenCount
@@ -62,23 +65,25 @@ private struct StatusCrumbsRow: View {
 
     // MARK: fitting
 
-    private var isMeasured: Bool { widths.count == folders.count + 2 && available > 0 }
+    private var isMeasured: Bool {
+        available > 0 && widths[.ellipsis] != nil && widths[.name] != nil && folders.indices.allSatisfy { widths[.folder($0)] != nil }
+    }
 
     /// How many leading folders sit behind the "…" (`CrumbFit`, Core).
     private var hiddenCount: Int {
         guard isMeasured else { return 0 }
-        let items = (0...folders.count).map { widths[$0] ?? 0 }
-        return CrumbFit.hiddenCount(widths: items, available: available, gap: Self.gap, ellipsis: widths[Self.ellipsisKey] ?? 0)
+        let items = folders.indices.map { widths[.folder($0)] ?? 0 } + [widths[.name] ?? 0]
+        return CrumbFit.hiddenCount(widths: items, available: available, gap: Self.gap, ellipsis: widths[.ellipsis] ?? 0)
     }
 
     /// Every item at natural width where nobody sees it: what the real row's items measure.
     private var measuringCopy: some View {
         HStack(spacing: Self.gap) {
-            ellipsisItem(upTo: 0).fixedSize().measure(Self.ellipsisKey, in: $widths)
+            ellipsisItem(upTo: 0).fixedSize().measure(.ellipsis, in: $widths)
             ForEach(Array(folders.indices), id: \.self) { index in
-                folderItem(index, measuring: true).fixedSize().measure(index, in: $widths)
+                folderItem(index, measuring: true).fixedSize().measure(.folder(index), in: $widths)
             }
-            nameItem.fixedSize().measure(folders.count, in: $widths)
+            nameItem.fixedSize().measure(.name, in: $widths)
         }
         .opacity(0)
         .allowsHitTesting(false)
@@ -170,17 +175,26 @@ private struct StatusCrumbsRow: View {
     }
 }
 
+/// Where a folder's button is (e2e only).
+private nonisolated struct CrumbFrame: Equatable, Sendable {
+    let path: String
+    let frame: CGRect
+}
+
 private extension View {
-    /// Writes this view's width into `widths[key]` whenever it changes.
-    func measure(_ key: Int, in widths: Binding<[Int: CGFloat]>) -> some View {
-        onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { widths.wrappedValue[key] = $0 }
+    /// Writes this view's width into `widths[piece]` whenever it changes.
+    func measure(_ piece: StatusCrumbsRow.Piece, in widths: Binding<[StatusCrumbsRow.Piece: CGFloat]>) -> some View {
+        onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { widths.wrappedValue[piece] = $0 }
     }
 
     /// e2e only: tell the model where this crumb button is (the driver cannot read a SwiftUI button's frame, so a test clicks by point).
     @ViewBuilder func reportFrame(of path: String, in context: WindowContext, space: String, enabled: Bool) -> some View {
         if enabled, AppServices.shared.environment.isE2E {
-            onGeometryChange(for: CGRect.self, of: { $0.frame(in: .named(space)) }) { frame in
-                StatusBarModel.model(for: context).crumbFrames[path] = frame
+            // (the button stays when its folder changes: the folder is part of what is followed)
+            onGeometryChange(for: CrumbFrame.self, of: { CrumbFrame(path: path, frame: $0.frame(in: .named(space))) }) { old, new in
+                let model = StatusBarModel.model(for: context)
+                if old.path != new.path { model.crumbFrames[old.path] = nil }
+                model.crumbFrames[new.path] = new.frame
             }
             .onDisappear { StatusBarModel.model(for: context).crumbFrames[path] = nil }
         } else {

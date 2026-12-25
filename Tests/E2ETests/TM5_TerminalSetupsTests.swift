@@ -369,8 +369,9 @@ struct TerminalSetupsE2ETests {
             #expect(try await Self.item(app, named: "mybenpapi")["busy"].bool == false)
             #expect(try await Self.stripReport(app)["chips"][0]["spinner"].bool == false)
 
-            try await T.run(app, "sleep 60")
-            try await Self.waitForBusyShell(app, "sleep 60")
+            // a command that shows that it works: one that only waits stops spinning after ten seconds (X28)
+            try await T.run(app, "ping -i 0.5 127.0.0.1")
+            try await Self.waitForBusyShell(app, "ping -i 0.5 127.0.0.1")
             try await app.waitUntil("the setup is busy") { $0.feature("terminalSetups")["items"].array.first?["busy"].bool == true }
             try await app.waitUntil("the chip spins") { $0.feature("terminalSetups")["strip"]["chips"][0]["spinner"].bool == true }
             let chip = try #require(try await app.element(identifier: "terminal-setup:\(id)"))
@@ -625,8 +626,8 @@ struct TerminalSetupsE2ETests {
         ) { app in
             try await Self.arrange(app)
             try await Self.save(app)
-            try await T.run(app, "sleep 60")
-            try await Self.waitForBusyShell(app, "sleep 60")
+            try await T.run(app, "ping -i 0.5 127.0.0.1")  // it prints: a silent command would stop spinning (X28)
+            try await Self.waitForBusyShell(app, "ping -i 0.5 127.0.0.1")
             try await app.waitUntil("three chips, one spinning") { state in
                 let chips = state.feature("terminalSetups")["strip"]["chips"].array
                 return chips.count == 3 && chips.filter { $0["spinner"].bool == true }.count == 1

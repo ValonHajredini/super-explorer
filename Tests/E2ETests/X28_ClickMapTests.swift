@@ -1,0 +1,604 @@
+import CoreGraphics
+import E2EKit
+import Foundation
+import Testing
+
+/// X28 — a click on the files or on the terminal always makes that part the active one, keyboard included. Two halves:
+/// - a "click map": real presses on a grid of points over a pane (tiles, the room between them, the strips, the text of a terminal and the
+///   rim round it), each from a state in which the pane does NOT have the keyboard; after every press the pane under it is the active one
+///   and holds it;
+/// - and nothing but the user moves it: a folder whose files change all the time, a program that prints all the time.
+@Suite("X28 · A click makes a pane the active one", .serialized)
+struct ClickMapTests {
+    static let zshrc = """
+        PROMPT='se %1~ %# '
+        unset RPROMPT
+        unsetopt BEEP
+        """
+
+    static func makeHome() throws -> Fixture {
+        var tree: [String: Fixture.Node] = [".zshrc": .file(zshrc + "\n"), "Documents/notes.txt": "notes"]
+        for i in 1...9 { tree["Projects/app/file-\(i).txt"] = .file("file \(i)\n") }
+        for name in ["Sources", "Tests", "docs"] { tree["Projects/app/\(name)/a.txt"] = "a" }
+        // prints and renames its window twenty times a second, as an agent at work does
+        tree["Projects/noise.zsh"] = .file("while true; do printf '\\e]0;at work %s\\a.' $RANDOM; sleep 0.05; done\n")
+        return try Fixture.makeHome(tree)
+    }
+
+    static let env = ["SHELL": "/bin/zsh"]
+
+    struct Point: Sendable { let x: Double, y: Double }
+
+    static func split(_ app: SuperExplorerApp) async throws -> JSONValue { try await app.state(light: true).feature("split") }
+
+    static func rect(_ json: JSONValue) -> CGRect {
+        CGRect(x: json["x"].double ?? 0, y: json["y"].double ?? 0, width: json["width"].double ?? 0, height: json["height"].double ?? 0)
+    }
+
+    /// The part of pane `number` the user sees, in window coordinates: beside the sidebar, below the toolbar, above the bars.
+    static func visibleArea(_ app: SuperExplorerApp, _ number: Int) async throws -> CGRect {
+        let panes = try await split(app)["panes"].array
+        return panes.indices.contains(number - 1) ? rect(panes[number - 1]["visible"]) : .zero
+    }
+
+    /// A grid of points over the area, without the ones on a control (a button does something, a pop-up would open its menu).
+    static func grid(_ app: SuperExplorerApp, over area: CGRect, columns: Int, rows: Int, edge: Double = 5) async throws -> [Point] {
+        let controls = try await app.elements().filter {
+            ["AXButton", "AXMenuButton", "AXPopUpButton", "AXRadioButton", "AXCheckBox", "AXSplitter", "AXTextField"].contains($0.role) && $0.frame.width > 0
+        }
+        var points: [Point] = []
+        for row in 0..<rows {
+            for column in 0..<columns {
+                let fx = Double(column) / Double(columns - 1), fy = Double(row) / Double(rows - 1)
+                let x = (area.minX + edge + (area.width - 2 * edge) * fx).rounded()
+                let y = (area.minY + edge + (area.height - 2 * edge) * fy).rounded()
+                if controls.contains(where: { $0.frame.insetBy(dx: -2, dy: -2).contains(CGPoint(x: x, y: y)) }) { continue }
+                points.append(Point(x: x, y: y))
+            }
+        }
+        return points
+    }
+
+    /// Is `pane` the active one, and does it have the keyboard? Asked for up to 0.4 s: the keyboard follows a turn later.
+    static func holds(_ app: SuperExplorerApp, pane: Int) async throws -> (yes: Bool, split: JSONValue) {
+        var now = try await split(app)
+        for _ in 0..<12 where !(now["active"].int == pane && now["keyboardPane"].int == pane) {
+            try await Task.sleep(for: .milliseconds(30))
+            now = try await split(app)
+        }
+        return (now["active"].int == pane && now["keyboardPane"].int == pane, now)
+    }
+
+    static func describe(_ split: JSONValue) -> String {
+        "active \(split["active"].int ?? -1), keyboard in \(split["keyboardPane"].int ?? -1) [\(split["firstResponder"].string ?? "")], press \(split["lastPress"])"
+    }
+
+    /// Press every point; before each one `prepare` puts the keyboard somewhere else. Answers what went wrong, one line a point.
+    static func missed(
+        _ app: SuperExplorerApp, pane: Int, points: [Point], prepare: (SuperExplorerApp) async throws -> Void
+    ) async throws -> [String] {
+        var out: [String] = []
+        for point in points {
+            try await prepare(app)
+            try await app.click(x: point.x, y: point.y)
+            let (yes, split) = try await holds(app, pane: pane)
+            if !yes { out.append("(\(Int(point.x)), \(Int(point.y))): \(describe(split))") }
+        }
+        return out
+    }
+
+    static func report(_ title: String, _ points: Int, _ missed: [String]) {
+        print("CLICKMAP \(title): \(points) points, \(missed.count) missed")
+        for line in missed { print("CLICKMAP   \(line)") }
+        #expect(missed.isEmpty, "\(title): \(missed.count) of \(points) presses did not make the pane the active one with the keyboard")
+    }
+
+    /// Files on the left (pane 1), a terminal at its prompt on the right (pane 2, active) — in the focused window.
+    static func openTerminal(_ app: SuperExplorerApp, view: String) async throws {
+        if view != "List" { try await app.chooseView(view) }
+        try await app.key("ctrl+`")
+        try await app.waitUntil("split right") { $0.feature("split")["layout"].string == "right" }
+        do {
+            try await app.waitUntil(timeout: 10, "a prompt in app, with the keyboard") { state in
+                state.feature("terminal")["terminals"].array.contains { $0["focused"].bool == true && $0["text"].string?.contains("se app %") == true }
+            }
+        } catch {
+            let state = try await app.state(light: true)
+            let shells = state.feature("terminal")["terminals"].array.map { "focused \($0["focused"]), running \($0["running"]), “\($0["text"].string?.suffix(60) ?? "")”" }
+            Issue.record("the new terminal has no prompt or no keyboard: \(shells) — \(describe(state.feature("split")))")
+            throw error
+        }
+    }
+
+    /// Make `pane` the active one by its key, and wait until it has the keyboard.
+    static func go(_ app: SuperExplorerApp, to pane: Int, line: Int = #line) async throws {
+        let answer = try await app.key("cmd+opt+\(pane)")
+        let (yes, split) = try await holds(app, pane: pane)
+        if !yes { throw E2EError.notFound("line \(line): ⌥⌘\(pane) (\(answer)) did not make pane \(pane) the active one: \(describe(split))") }
+    }
+
+    @Test("files beside a terminal: every press in either part makes it the active one, in every view", arguments: ["Icons", "List", "Columns", "Gallery"])
+    func everyPoint(view: String) async throws {
+        let home = try Self.makeHome()
+        defer { home.delete() }
+        try await SuperExplorerApp.withApp(startPath: home.path("Projects/app"), home: home.path, env: Self.env) { app in
+            try await Self.openTerminal(app, view: view)
+            let files = try await Self.grid(app, over: try await Self.visibleArea(app, 1), columns: 6, rows: 7)
+            let terminal = try await Self.grid(app, over: try await Self.visibleArea(app, 2), columns: 5, rows: 6)
+            #expect(files.count > 30 && terminal.count > 20, "the map has \(files.count) and \(terminal.count) points")
+
+            Self.report("\(view): files, from the terminal", files.count, try await Self.missed(app, pane: 1, points: files) { try await Self.go($0, to: 2) })
+            Self.report("\(view): terminal, from the files", terminal.count, try await Self.missed(app, pane: 2, points: terminal) { try await Self.go($0, to: 1) })
+
+            // the pane is the active one already, but a view outside the panes has the keyboard
+            for (pane, points) in [(1, files), (2, terminal)] {
+                try await Self.go(app, to: pane)
+                Self.report(
+                    "\(view): \(pane == 1 ? "files" : "terminal"), active, the keyboard outside", points.count,
+                    try await Self.missed(app, pane: pane, points: points) { app in
+                        try await app.command("quicklook.test.focus-outside")
+                        try await app.waitUntil("nobody in the panes has the keyboard") {
+                            $0.feature("split")["keyboardPane"].int == 0 && $0.feature("split")["active"].int == pane
+                        }
+                    })
+            }
+        }
+    }
+
+    @Test("a terminal split into several shells: a press anywhere in a shell makes that shell the one that is typed in")
+    func everyShell() async throws {
+        let home = try Self.makeHome()
+        defer { home.delete() }
+        try await SuperExplorerApp.withApp(startPath: home.path("Projects/app"), home: home.path, env: Self.env) { app in
+            try await app.setFrame(CGRect(x: 60, y: 60, width: 1700, height: 900))
+            try await Self.openTerminal(app, view: "List")
+            try await app.command("terminal.split-right")
+            try await app.waitUntil("two shells") { $0.feature("terminal")["terminals"].array.count == 2 }
+            try await app.command("terminal.split-down")
+            try await app.waitUntil("three shells") { $0.feature("terminal")["terminals"].array.count == 3 }
+            try await app.waitUntil(timeout: 10, "every shell is at its prompt") {
+                $0.feature("terminal")["terminals"].array.allSatisfy { $0["text"].string?.contains("se app %") == true }
+            }
+            let shells = try await app.state().feature("terminal")["terminals"].array
+            var missed: [String] = []
+            var count = 0
+            for from in ["files", "another shell"] {
+                for (index, shell) in shells.enumerated() {
+                    // 4 pt off the sides (a divider is grabbed from 3 pt either side of its line) and 1 pt off the top and bottom edge
+                    let area = Self.rect(shell["frame"]).insetBy(dx: 4, dy: 1)
+                    for point in try await Self.grid(app, over: area, columns: 5, rows: 6, edge: 0) {
+                        let nearDivider = shells.contains { other in
+                            let r = Self.rect(other["frame"])
+                            return other != shell && abs(r.minY - point.y) < 5 || other != shell && abs(r.maxY - point.y) < 5
+                        }
+                        if nearDivider { continue }
+                        count += 1
+                        if from == "files" {
+                            try await Self.go(app, to: 1)
+                        } else {
+                            let other = Self.rect(shells[(index + 1) % shells.count]["frame"])
+                            try await app.click(x: other.minX + 60, y: other.minY + 60)
+                        }
+                        try await app.click(x: point.x, y: point.y)
+                        var now: JSONValue = .null
+                        for _ in 0..<12 {
+                            now = try await app.state(light: true).feature("terminal")["terminals"].array.first { $0["shellID"] == shell["shellID"] } ?? .null
+                            if now["focused"].bool == true, now["modelFocus"].bool == true { break }
+                            try await Task.sleep(for: .milliseconds(30))
+                        }
+                        if now["focused"].bool != true || now["modelFocus"].bool != true {
+                            missed.append(
+                                "from \(from), shell \(index + 1) (\(Int(point.x)), \(Int(point.y))): keyboard \(now["focused"]), "
+                                    + "model \(now["modelFocus"]), \(Self.describe(try await Self.split(app)))")
+                        }
+                    }
+                }
+            }
+            Self.report("three shells", count, missed)
+        }
+    }
+
+    // MARK: a text that is being typed outside the panes
+
+    @Test("typing in the search field or the address bar: a press on the files, the strip or the terminal ends it; a control of the pane does not")
+    func typingElsewhere() async throws {
+        let home = try Self.makeHome()
+        defer { home.delete() }
+        try await SuperExplorerApp.withApp(startPath: home.path("Projects/app"), home: home.path, env: Self.env) { app in
+            // one pane: the room under the last row
+            let list = try #require(try await app.element(identifier: "list"))
+            try await app.command("search.focus")
+            try await app.waitUntil("the field has the keyboard") { $0.feature("search")["fieldHasKeyboard"].bool == true }
+            try await Task.sleep(for: .milliseconds(700))  // the toolbar opens the field, and hands it the keyboard once more when it is open
+            try await app.click(x: list.frame.midX, y: list.frame.maxY - 60)
+            try await app.waitUntil("the list has the keyboard") { $0.feature("split")["keyboardPane"].int == 1 }
+
+            try await Self.openTerminal(app, view: "List")
+            let area = try await Self.visibleArea(app, 1)
+            // the address bar, from the active pane's own strip and from the terminal's rim
+            for (pane, x, y) in [(1, area.midX, area.minY + 12), (2, area.maxX + 6, area.midY)] {
+                try await Self.go(app, to: pane)
+                try await app.key("cmd+l")
+                try await app.waitUntil("a path is being typed") { $0.feature("split")["keyboardPane"].int == 0 }
+                try await app.click(x: x, y: y)
+                let (yes, split) = try await Self.holds(app, pane: pane)
+                #expect(yes, "a press in pane \(pane) while a path was being typed: \(Self.describe(split))")
+                #expect(try await app.state(light: true).feature("pathbar")["editing"].bool != true, "the crumbs are back")
+            }
+
+            // a search in the files: its scope is chosen while the typing goes on, a press on the results ends it
+            try await Self.go(app, to: 1)
+            try await app.command("search.focus")
+            try await app.waitUntil("the field has the keyboard") { $0.feature("search")["fieldHasKeyboard"].bool == true }
+            try await Task.sleep(for: .milliseconds(700))
+            try await app.type("file")
+            try await app.waitUntil("results") { ($0.feature("search")["count"].int ?? 0) >= 9 }
+            try await app.click(label: "This Folder Only", role: "AXRadioButton")
+            try await app.waitUntil("another scope") { $0.feature("search")["scope"].string == "folder" }
+            #expect(try await app.state(light: true).feature("search")["fieldHasKeyboard"].bool == true, "the typing goes on")
+            let results = try #require(try await app.element(identifier: "search-results"))
+            try await app.click(x: results.frame.midX, y: results.frame.maxY - 60)
+            let (yes, split) = try await Self.holds(app, pane: 1)
+            #expect(yes, "a press on the room under the results: \(Self.describe(split))")
+        }
+    }
+
+    /// The toolbar's search field used to take the keyboard back 0.2 s after the user had left it, once after every ⌘F: what was typed for the
+    /// terminal went into a new search. However it is left, and however soon, the keyboard stays where the user put it.
+    @Test("⌘F and back to the files or the terminal, by a press or a key: the search field does not take the keyboard back")
+    func theSearchFieldLetsGo() async throws {
+        let home = try Self.makeHome()
+        defer { home.delete() }
+        try await SuperExplorerApp.withApp(startPath: home.path("Projects/app"), home: home.path, env: Self.env) { app in
+            try await Self.openTerminal(app, view: "Icons")
+            let files = try await Self.visibleArea(app, 1), terminal = try await Self.visibleArea(app, 2)
+            typealias Way = (name: String, pane: Int, go: @Sendable (SuperExplorerApp) async throws -> Void)
+            let ways: [Way] = [
+                ("a press in the terminal", 2, { try await $0.click(x: terminal.midX, y: terminal.midY) }),
+                ("a press in the files", 1, { try await $0.click(x: files.midX, y: files.maxY - 30) }),
+                ("Esc", 1, { _ = try await $0.key("escape") }),
+                ("⌥⌘2", 2, { _ = try await $0.key("cmd+opt+2") }),
+                ("⌥⌘→", 2, { _ = try await $0.key("cmd+opt+right") }),
+                ("⌃`", 2, { _ = try await $0.key("ctrl+`") }),
+            ]
+            for way in ways {
+                // at once, while the field is still opening, and when it has long been open
+                for wait in [0, 120, 900] {
+                    try await Self.go(app, to: 1)
+                    try await app.key("cmd+f")
+                    try await app.waitUntil("the field has the keyboard") { $0.feature("search")["fieldHasKeyboard"].bool == true }
+                    try await Task.sleep(for: .milliseconds(wait))
+                    try await way.go(app)
+                    let (yes, _) = try await Self.holds(app, pane: way.pane)
+                    try await Task.sleep(for: .milliseconds(1000))  // the field folds up in the meantime
+                    let split = try await Self.split(app)
+                    #expect(
+                        yes && split["active"].int == way.pane && split["keyboardPane"].int == way.pane,
+                        "\(way.name), \(wait) ms after ⌘F: \(yes ? "the keyboard went away again" : "no keyboard") — \(Self.describe(split))")
+                }
+            }
+            // …and typing goes on where the user is, not in a search
+            try await Self.go(app, to: 2)
+            try await TerminalPaneE2ETests.run(app, "echo typed-$((6*7))")
+            try await TerminalPaneE2ETests.waitForText(app, "typed-42")
+            #expect(try await app.state(light: true).feature("search")["active"].bool == false)
+
+            // the field is still there for whoever asks: ⌘F, a word, the hits
+            try await Self.go(app, to: 1)
+            try await app.key("cmd+f")
+            try await app.type("file")
+            try await app.waitUntil("results") { ($0.feature("search")["count"].int ?? 0) >= 9 }
+            // the address bar lets go to a key, too
+            try await app.key("escape")
+            try await app.waitUntil("the files are back") { $0.feature("search")["active"].bool == false && $0.feature("split")["keyboardPane"].int == 1 }
+            try await app.key("cmd+l")
+            try await app.waitUntil("a path is being typed") { $0.feature("split")["keyboardPane"].int == 0 }
+            try await app.key("cmd+opt+2")
+            let (yes, split) = try await Self.holds(app, pane: 2)
+            #expect(yes, "⌥⌘2 from the address bar: \(Self.describe(split))")
+            #expect(try await app.state(light: true).feature("pathbar")["editing"].bool != true, "the crumbs are back")
+        }
+    }
+
+    /// A name that is being typed is kept when the user goes on somewhere else, by a key as by a press.
+    @Test("a name that is being typed: ⌥⌘2 and ⌥⌘→ go to the terminal and keep it")
+    func keysEndARename() async throws {
+        let home = try Self.makeHome()
+        defer { home.delete() }
+        try await SuperExplorerApp.withApp(startPath: home.path("Projects/app"), home: home.path, env: Self.env) { app in
+            try await Self.openTerminal(app, view: "List")
+            for (key, old, new) in [("cmd+opt+2", "file-3.txt", "three.txt"), ("cmd+opt+right", "file-4.txt", "four.txt")] {
+                try await Self.go(app, to: 1)
+                try await app.click(identifier: "entry:\(home.path("Projects/app/\(old)"))")
+                try await app.waitUntil("\(old) is selected") { $0.pane.selectedNames == [old] }
+                try await app.key("return")
+                try await app.waitUntil("the name is being edited") { $0.feature("fileops")["rename"]["path"].string == home.path("Projects/app/\(old)") }
+                try await app.key("cmd+a")
+                try await app.type(new)
+                try await app.key(key)
+                let (yes, split) = try await Self.holds(app, pane: 2)
+                #expect(yes, "\(key) while a name is typed: \(Self.describe(split))")
+                try await app.waitUntil("\(new) is there") { state in
+                    state.feature("fileops")["rename"].isNull && FileManager.default.fileExists(atPath: home.path("Projects/app/\(new)"))
+                }
+                #expect(!FileManager.default.fileExists(atPath: home.path("Projects/app/\(old)")))
+                let later = try await Self.split(app)
+                #expect(later["active"].int == 2 && later["keyboardPane"].int == 2, "…and stays there: \(Self.describe(later))")
+            }
+        }
+    }
+
+    /// After a start every tab is there again, but shown only once the user goes to it.
+    @Test("tabs that come back after a start: the part that was active has the keyboard, and the first press on the other one counts")
+    func afterAStart() async throws {
+        let home = try Self.makeHome()
+        let userData = try N2_TabsAndWindowsTests.makeUserData()
+        defer {
+            home.delete()
+            try? FileManager.default.removeItem(at: userData)
+        }
+        let views = ["List", "Icons", "Columns"], active = [2, 1, 2]  // in the second tab the user was in the files
+        try await SuperExplorerApp.withApp(startPath: home.path("Projects/app"), home: home.path, userData: userData.path, env: Self.env) { app in
+            for (index, view) in views.enumerated() {
+                if index > 0 {
+                    try await app.key("cmd+t")
+                    try await app.waitUntil("a new tab") { $0.tabCount == index + 1 && $0.focusedWindow?.activeTab?.panes.count == 1 }
+                    let (yes, split) = try await Self.holds(app, pane: 1)
+                    #expect(yes, "the files of a new tab have the keyboard: \(Self.describe(split))")
+                }
+                try await Self.openTerminal(app, view: view)
+                try await Self.go(app, to: 1)
+                try await Self.go(app, to: active[index])
+            }
+        }
+        try await SuperExplorerApp.withApp(startPath: home.path, home: home.path, userData: userData.path, env: Self.env) { app in
+            try await app.waitUntil("the tabs are back") { $0.tabCount == 3 && $0.focusedWindow?.activeTab?.panes.count == 2 }
+            var shown = 2  // the last one is in front
+            for step in 0..<6 {
+                let (yes, split) = try await Self.holds(app, pane: active[shown])
+                #expect(yes, "tab \(shown + 1), \(step < 3 ? "shown for the first time" : "shown again"): \(Self.describe(split))")
+                if step < 3 {
+                    // the other part, with the very first press, and back
+                    for pane in [3 - active[shown], active[shown]] {
+                        let area = try await Self.visibleArea(app, pane)
+                        try await app.click(x: area.midX, y: area.maxY - 30)
+                        let (pressed, after) = try await Self.holds(app, pane: pane)
+                        #expect(pressed, "tab \(shown + 1), a press in pane \(pane): \(Self.describe(after))")
+                    }
+                }
+                let next = (shown + 1) % 3
+                try await app.key("ctrl+tab")
+                try await app.waitUntil("tab \(next + 1) shows") { $0.focusedWindow?.tabs.firstIndex(where: \.isActive) == next }
+                shown = next
+            }
+        }
+    }
+
+    // MARK: nothing but the user moves it
+
+    /// Files come, change, get another name and go in `folder`, about twenty times a second, until the task is cancelled.
+    static func churn(_ fx: Fixture, _ folder: String) -> Task<Int, Never> {
+        Task {
+            var i = 0
+            while !Task.isCancelled {
+                i += 1
+                let name = "\(folder)/busy-\(i % 7).txt"
+                switch i % 4 {
+                case 0: try? fx.write("\(folder)/file-3.txt", "changed \(i)\n")
+                case 1: try? fx.write(name, "new \(i)\n")
+                case 2: try? fx.remove("\(folder)/busy-\((i - 1) % 7).txt")
+                default: try? fx.write("\(folder)/.hidden-\(i % 3)", "x")
+                }
+                try? await Task.sleep(for: .milliseconds(50))
+            }
+            return i
+        }
+    }
+
+    @Test("the files change all the time: the terminal that is typed in keeps the keyboard, and every press still counts", arguments: ["Icons", "List", "Columns", "Gallery"])
+    func busyFolder(view: String) async throws {
+        let home = try Self.makeHome()
+        defer { home.delete() }
+        try await SuperExplorerApp.withApp(startPath: home.path("Projects/app"), home: home.path, env: Self.env) { app in
+            // a file is selected, as after a click on it: a refresh has a selection to look after
+            try await app.click(identifier: "entry:\(home.path("Projects/app/file-3.txt"))")
+            try await app.waitUntil("selected") { $0.pane.selectedNames == ["file-3.txt"] }
+            try await Self.openTerminal(app, view: view)
+            let files = try await Self.visibleArea(app, 1), terminal = try await Self.visibleArea(app, 2)
+
+            let changes = Self.churn(home, "Projects/app")
+            defer { changes.cancel() }
+            let before = try await Self.split(app)["keyboardMoves"].int ?? 0
+            for _ in 0..<20 {
+                try await Task.sleep(for: .milliseconds(150))
+                let now = try await Self.split(app)
+                #expect(now["active"].int == 2 && now["keyboardPane"].int == 2, "\(view): the files took over by themselves: \(Self.describe(now))")
+            }
+            // …also when the selected file itself goes
+            try home.remove("Projects/app/file-3.txt")
+            try await Task.sleep(for: .milliseconds(800))
+            let after = try await Self.split(app)
+            #expect(after["keyboardMoves"].int == before, "\(view): the keyboard went away \((after["keyboardMoves"].int ?? 0) - before) times")
+            try await TerminalPaneE2ETests.run(app, "echo typed-$((6*7))")
+            try await TerminalPaneE2ETests.waitForText(app, "typed-42")
+
+            // presses while everything moves: each one counts at once, and stays
+            var missed: [String] = []
+            for round in 0..<8 {
+                for (pane, x, y) in [
+                    (1, files.minX + 40 + Double(round) * 30, files.maxY - 30 - Double(round) * 12), (2, terminal.minX + 30 + Double(round) * 40, terminal.midY + Double(round) * 10),
+                ] {
+                    try await app.click(x: x, y: y)
+                    let (yes, split) = try await Self.holds(app, pane: pane)
+                    if !yes { missed.append("\(view), round \(round), pane \(pane): \(Self.describe(split))") }
+                    try await Task.sleep(for: .milliseconds(300))
+                    let later = try await Self.split(app)
+                    if later["active"].int != pane || later["keyboardPane"].int != pane {
+                        missed.append("\(view), round \(round), pane \(pane), 0.3 s later: \(Self.describe(later))")
+                    }
+                }
+            }
+            Self.report("\(view): files that change", 16, missed)
+            changes.cancel()
+            #expect(await changes.value > 60, "the folder was busy")
+        }
+    }
+
+    @Test("a search whose hits go one after the other: the terminal that is typed in keeps the keyboard")
+    func busySearch() async throws {
+        let home = try Self.makeHome()
+        defer { home.delete() }
+        for i in 10..<60 { try home.write("Projects/app/deep/file-\(i).txt", "x") }
+        try await SuperExplorerApp.withApp(startPath: home.path("Projects/app"), home: home.path, env: Self.env) { app in
+            try await Self.openTerminal(app, view: "List")
+            try await Self.go(app, to: 1)
+            try await app.command("search.focus")
+            try await app.waitUntil("the field has the keyboard") { $0.feature("search")["fieldHasKeyboard"].bool == true }
+            try await app.type("file")
+            try await app.waitUntil("results") { ($0.feature("search")["count"].int ?? 0) >= 59 }
+            try await app.click(identifier: "entry:\(home.path("Projects/app/file-3.txt"))")
+            try await app.waitUntil("a hit is selected") { $0.pane.selectedNames == ["file-3.txt"] }
+            try await Self.go(app, to: 2)
+            let before = try await Self.split(app)["keyboardMoves"].int ?? 0
+            for i in 10..<40 {
+                try home.remove("Projects/app/deep/file-\(i).txt")
+                if i == 25 { try home.remove("Projects/app/file-3.txt") }  // …the selected one among them
+                try await Task.sleep(for: .milliseconds(100))
+            }
+            try await app.waitUntil("the hits that are gone left the list") { ($0.focusedWindow?.activeTab?.panes.first?.visibleNames.count ?? 99) <= 28 }
+            let after = try await Self.split(app)
+            #expect(after["active"].int == 2 && after["keyboardPane"].int == 2, "the results took over by themselves: \(Self.describe(after))")
+            #expect(after["keyboardMoves"].int == before, "the keyboard went away \((after["keyboardMoves"].int ?? 0) - before) times")
+        }
+    }
+
+    @Test("a program that prints all the time: the files that are being used keep the keyboard, and every press still counts")
+    func noisyTerminal() async throws {
+        let home = try Self.makeHome()
+        defer { home.delete() }
+        try await SuperExplorerApp.withApp(startPath: home.path("Projects/app"), home: home.path, env: Self.env) { app in
+            try await Self.openTerminal(app, view: "Icons")
+            try await TerminalPaneE2ETests.run(app, "zsh ../noise.zsh")
+            try await TerminalPaneE2ETests.waitForText(app, "......")
+            let files = try await Self.visibleArea(app, 1), terminal = try await Self.visibleArea(app, 2)
+            try await Self.go(app, to: 1)
+            let before = try await Self.split(app)["keyboardMoves"].int ?? 0
+            for _ in 0..<12 {
+                try await Task.sleep(for: .milliseconds(200))
+                let now = try await Self.split(app)
+                #expect(now["active"].int == 1 && now["keyboardPane"].int == 1, "the terminal took over by itself: \(Self.describe(now))")
+            }
+            #expect(try await Self.split(app)["keyboardMoves"].int == before)
+            var missed: [String] = []
+            for round in 0..<8 {
+                for (pane, x, y) in [(2, terminal.midX, terminal.minY + 60 + Double(round) * 40), (1, files.minX + 60 + Double(round) * 40, files.maxY - 40)] {
+                    try await app.click(x: x, y: y)
+                    let (yes, split) = try await Self.holds(app, pane: pane)
+                    if !yes { missed.append("round \(round), pane \(pane): \(Self.describe(split))") }
+                }
+            }
+            Self.report("a program that prints", 16, missed)
+            // its program is asked about on the way out: end it as a user would
+            try await Self.go(app, to: 2)
+            try await app.key("ctrl+c")
+            try await TerminalPaneE2ETests.waitForPrompt(app, "app")
+        }
+    }
+
+    // MARK: a click that only means "here"
+
+    @Test("back to the files with a click on the name of the file that is still selected: it does not start a rename")
+    func activatingClickIsNoRename() async throws {
+        let home = try Self.makeHome()
+        defer { home.delete() }
+        try await SuperExplorerApp.withApp(startPath: home.path("Projects/app"), home: home.path, env: Self.env) { app in
+            let row = "entry:\(home.path("Projects/app/file-3.txt"))"
+            try await app.click(identifier: row)
+            try await app.waitUntil("selected") { $0.pane.selectedNames == ["file-3.txt"] }
+            try await Self.openTerminal(app, view: "List")
+            func name() async throws -> CGRect {
+                try #require(try await app.elements().subtree(of: row).first { $0.role == "AXStaticText" && $0.text == "file-3.txt" }).frame
+            }
+            var spot = try await name()
+            try await app.click(x: spot.minX + 10, y: spot.midY)
+            #expect(try await Self.holds(app, pane: 1).yes)
+            for _ in 0..<14 {
+                try await Task.sleep(for: .milliseconds(100))
+                #expect(try await app.state(light: true).feature("fileops")["rename"].isNull, "the click that came back to the files renames")
+            }
+            // the next one does (Finder's slow click), as before
+            spot = try await name()
+            try await app.click(x: spot.minX + 10, y: spot.midY)
+            try await app.waitUntil(timeout: 4, "the name is being edited") {
+                $0.feature("fileops")["rename"]["path"].string == home.path("Projects/app/file-3.txt")
+            }
+            // and a press on the strip of the same pane leaves the name alone, one on the terminal keeps it
+            try await app.key("cmd+a")
+            try await app.type("other.txt")
+            let terminal = try await Self.visibleArea(app, 2)
+            try await app.click(x: terminal.midX, y: terminal.midY)
+            #expect(try await Self.holds(app, pane: 2).yes)
+            try await app.waitUntil("the new name is kept") { state in
+                state.feature("fileops")["rename"].isNull && FileManager.default.fileExists(atPath: home.path("Projects/app/other.txt"))
+            }
+        }
+    }
+
+    @Test("two windows: a press in the other one's files or terminal makes that window and that part the active ones", arguments: [[1, 2], [2, 1]])
+    func otherWindow(panes: [Int]) async throws {
+        let home = try Self.makeHome()
+        defer { home.delete() }
+        try await SuperExplorerApp.withApp(startPath: home.path("Projects/app"), home: home.path, env: Self.env) { app in
+            try await app.setFrame(CGRect(x: 40, y: 300, width: 900, height: 600))
+            try await Self.openTerminal(app, view: "Icons")
+            try await app.key("cmd+n")
+            try await app.waitUntil("two windows") { $0.windows.count == 2 }
+            try await app.setFrame(CGRect(x: 960, y: 300, width: 900, height: 600))
+            try await app.waitUntil("the new one is in front") { $0.focusedWindow?.activeTab?.panes.count == 1 }
+            try await Self.openTerminal(app, view: "Icons")
+            // Each window is pressed once: AppKit never takes the key state from a window of an app that is not the active one, as an e2e
+            // app never is, so a second press in the first window changes nothing that AppKit would tell us of.
+            for (round, pane) in panes.enumerated() {
+                let state = try await app.state(light: true)
+                let other = try #require(state.windows.firstIndex { !$0.isFocused })
+                let area = try await Self.visibleArea(app, pane)  // both windows are the same size and split alike
+                try await app.click(x: area.midX, y: area.maxY - 40, window: other)
+                try await app.waitUntil("round \(round): the other window is the focused one") { $0.windows.indices.contains(other) && $0.windows[other].isFocused }
+                let (yes, split) = try await Self.holds(app, pane: pane)
+                #expect(yes, "round \(round), pane \(pane) of the other window: \(Self.describe(split))")
+            }
+        }
+    }
+
+    // MARK: the active part listens to the keys
+
+    @Test("after a press on the empty room of the files the arrow keys pick a file, in every view", arguments: ["Icons", "List", "Columns", "Gallery"])
+    func keysAfterAPress(view: String) async throws {
+        let home = try Self.makeHome()
+        defer { home.delete() }
+        try await SuperExplorerApp.withApp(startPath: home.path("Projects/app"), home: home.path, env: Self.env) { app in
+            try await Self.openTerminal(app, view: view)
+            let area = try await Self.visibleArea(app, 1)
+            for (key, last) in [("down", false), ("right", false), ("up", true)] {
+                // the gallery is a row (↑ and ↓ have nowhere to go) and always shows a file; a list and columns have no "right" here; in
+                // columns the first key opens the folder it picks, and an empty press beside it is that folder's column from then on
+                if view == "Gallery" ? key != "right" : view != "Icons" && key == "right" { continue }
+                if view == "Columns" && key != "down" { continue }
+                try await Self.go(app, to: 2)
+                try await app.click(x: area.midX, y: area.maxY - 30)
+                #expect(try await Self.holds(app, pane: 1).yes)
+                if view != "Gallery" { try await app.waitUntil("nothing is selected") { $0.focusedWindow?.activeTab?.panes.first?.selection.isEmpty == true } }
+                try await app.key(key)
+                do {
+                    try await app.waitUntil("a file is selected") { state in
+                        guard let pane = state.focusedWindow?.activeTab?.panes.first, pane.selectedNames.count == 1 else { return false }
+                        return view == "Gallery" || pane.selectedNames.first == (last ? pane.visibleNames.last : pane.visibleNames.first)
+                    }
+                } catch {
+                    let state = try await app.state()
+                    Issue.record("\(view), \(key): selected \(state.focusedWindow?.activeTab?.panes.first?.selectedNames ?? []) — \(Self.describe(state.feature("split")))")
+                }
+            }
+        }
+    }
+}

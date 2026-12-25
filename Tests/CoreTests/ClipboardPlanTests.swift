@@ -43,12 +43,13 @@ struct ClipboardPlanTests {
     }
 
     @Test func aSlowClickArmsOnlyOnTheOnlySelectedItem() {
-        #expect(RenameArming.shouldArm(selectedBeforeClick: [a], clicked: a, clickCount: 1, hasModifiers: false))
-        #expect(!RenameArming.shouldArm(selectedBeforeClick: [], clicked: a, clickCount: 1, hasModifiers: false), "a first click only selects")
-        #expect(!RenameArming.shouldArm(selectedBeforeClick: [a, b], clicked: a, clickCount: 1, hasModifiers: false), "one of several: it just selects")
-        #expect(!RenameArming.shouldArm(selectedBeforeClick: [b], clicked: a, clickCount: 1, hasModifiers: false), "another item")
-        #expect(!RenameArming.shouldArm(selectedBeforeClick: [a], clicked: a, clickCount: 2, hasModifiers: false), "a double-click opens")
-        #expect(!RenameArming.shouldArm(selectedBeforeClick: [a], clicked: a, clickCount: 1, hasModifiers: true), "⌘ / ⇧ clicks edit the selection")
+        #expect(RenameArming.shouldArm(selectedBeforeClick: [a], clicked: a, clickCount: 1, hasModifiers: false, filesHadTheKeyboard: true))
+        #expect(!RenameArming.shouldArm(selectedBeforeClick: [], clicked: a, clickCount: 1, hasModifiers: false, filesHadTheKeyboard: true), "a first click only selects")
+        #expect(!RenameArming.shouldArm(selectedBeforeClick: [a, b], clicked: a, clickCount: 1, hasModifiers: false, filesHadTheKeyboard: true), "one of several: it just selects")
+        #expect(!RenameArming.shouldArm(selectedBeforeClick: [b], clicked: a, clickCount: 1, hasModifiers: false, filesHadTheKeyboard: true), "another item")
+        #expect(!RenameArming.shouldArm(selectedBeforeClick: [a], clicked: a, clickCount: 2, hasModifiers: false, filesHadTheKeyboard: true), "a double-click opens")
+        #expect(!RenameArming.shouldArm(selectedBeforeClick: [a], clicked: a, clickCount: 1, hasModifiers: true, filesHadTheKeyboard: true), "⌘ / ⇧ clicks edit the selection")
+        #expect(!RenameArming.shouldArm(selectedBeforeClick: [a], clicked: a, clickCount: 1, hasModifiers: false, filesHadTheKeyboard: false), "a click that comes back from the terminal or another window only means “here”")
     }
 
     @Test func theJournalKeepsTheLastEntriesAndNumbersThemOnce() {

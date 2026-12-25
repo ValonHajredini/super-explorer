@@ -226,13 +226,20 @@ public struct FolderSizeScheduler: Sendable {
     /// Something inside `changed` happened (a file came, went or changed size): its size, and that of every folder above it, is out of
     /// date. A walk that is running for one of them is followed by another. Nothing is walked here — only what is still wanted, after the
     /// pause, by `plan`.
-    public mutating func invalidate(under changed: URL, now: TimeInterval) {
-        var folder = changed.fileNormalized
-        while true {
-            markStale(folder, now: now)
-            running[folder]?.dirty = true
-            if folder.isFilesystemRoot { break }
-            folder = folder.parentFolder
+    public mutating func invalidate(under changed: URL, now: TimeInterval) { invalidate(under: [changed], now: now) }
+
+    /// The same for many places at once: a folder above several of them is marked once.
+    public mutating func invalidate(under changed: some Collection<URL>, now: TimeInterval) {
+        guard !changed.isEmpty else { return }
+        var marked = Set<URL>()
+        for place in changed {
+            var folder = place.fileNormalized
+            while marked.insert(folder).inserted {
+                markStale(folder, now: now)
+                running[folder]?.dirty = true
+                if folder.isFilesystemRoot { break }
+                folder = folder.parentFolder
+            }
         }
         rescanLists()
     }
@@ -259,9 +266,13 @@ public struct FolderSizeScheduler: Sendable {
     }
 
     /// Forget what is known about `folder` and everything inside it (it was moved, trashed or its volume went away).
-    public mutating func forget(under folder: URL) {
-        let root = folder.fileNormalized
-        let gone = results.keys.filter { $0 == root || PathUtil.isInside($0, of: root) }
+    public mutating func forget(under folder: URL) { forget(under: [folder]) }
+
+    /// The same for many folders at once.
+    public mutating func forget(under folders: some Collection<URL>) {
+        let roots = Set(folders.map(\.fileNormalized.path))
+        guard !roots.isEmpty else { return }
+        let gone = results.keys.filter { PathUtil.lies($0.path, atOrBelow: roots) }
         for key in gone { results[key] = nil }
         if !gone.isEmpty {
             version += 1

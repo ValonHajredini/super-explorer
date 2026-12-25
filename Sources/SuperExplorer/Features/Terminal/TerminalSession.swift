@@ -332,7 +332,8 @@ final class TerminalSession {
     /// Look at the shell: what it is doing now. `seen` = its tab is in front of the user at this moment, which is what ends "finished".
     func lookAtActivity(seen: Bool) -> TerminalActivity {
         let now = Self.now
-        tracker.observe(job: job, now: now)
+        let job = job
+        tracker.observe(job: job, processor: job == .command ? process?.processorTime : nil, now: now)
         if seen { tracker.seen(now: now) }
         return tracker.activity(now: now)
     }

@@ -260,8 +260,9 @@ Visual Studio Code ⌥5) cut "Add app" off: "show as icon".*
   Lane: `Features/TerminalSetups`, Core `Terminal/TerminalSetups`.
 
 ### TM5.2 · Live chips: a spinner while a setup is working, and Go to It
-- The user starts `php artisan serve` in a shell of a saved setup and sees the setup's chip spin — in every window — until the
-  command ends (Ctrl-C) and the spinner goes.
+- The user starts a command in a shell of a saved setup and sees the setup's chip spin — in every window — until the
+  command ends (Ctrl-C) and the spinner goes. (Since X28 only while the command shows that it works: `php artisan serve` waiting for
+  requests spun for days, which read as "stuck on an infinite refresh"; it now stops after ten quiet seconds.)
 - Clicking the chip of a setup that is open in another tab or window asks "“mybenpapi” is open in another tab.": Go to It brings that
   window forward and selects that tab; Open in New Tab opens it once more; Cancel does nothing. Clicking the chip of the tab you are in
   only gives its terminal the keyboard.
@@ -269,7 +270,8 @@ Visual Studio Code ⌥5) cut "Add app" off: "show as icon".*
 
 ### TM6 · A chip says what its terminal is doing: working, waiting for an answer, finished
 - An agent (Claude Code) that sits at its own prompt in a setup's terminal no longer makes the chip spin: the chip spins only while
-  something works — the agent, or a plain command such as a build. An editor, a pager or `ssh` that waits for keys does not spin.
+  something works — the agent, or a plain command such as a build. An editor, a pager or `ssh` that waits for keys does not spin, nor
+  (X28) a server that waits for requests.
 - While the agent has stopped to ask (a question, a permission) the chip is yellow with a question mark — in every window — and its
   tooltip says what is asked. It stays yellow until the question is answered.
 - When work ends in a tab the user is not looking at, the chip turns green with a check mark and stays green until that tab is in
@@ -548,6 +550,28 @@ pane layouts (Single Pane, Split Right, Split Down, Four Panes). Put them togeth
 - Choosing a line does what the buttons did: it switches the active pane's view or the tab's layout. ⌘1–4 and ⌃⌘1–4 work as before.
 - A window whose toolbar was customised before keeps its arrangement: the saved configuration is rewritten once, the new button taking the place of the old items.
 - Lane: `Features/ViewSwitch` (`ViewLayoutMenu`); the pure rewrite is Core `ToolbarConfigMigration`. The layout buttons' toolbar item is removed from `Features/SplitView`.
+
+### X28 · Quiet when nothing happens, and a click always lands
+*The owner said (25 December 2026): "Super Explorer is somehow stuck on an infinite refresh, and also sometimes when I select the terminal or
+the part of the files it is not making that window active; please check for mistakes and make it work smoother" — and "why is it taking so
+much memory" (39.5 GB, after some days with thirteen tabs).*
+- When nobody touches the app it does nothing: no core busy, the memory line stays where it is, however many tabs with an "Open here" bar are
+  open and however many folders were visited.
+- A tab or a footer chip spins while something in its terminal **works**: a command that has just begun, prints, or uses the processor. A server
+  that waits for requests stops spinning after ten seconds (closing it still asks). Work that ended while nobody looked still turns green.
+- One click anywhere in the files or in the terminal — a row, empty space, the strip on top, the launcher bar, the rim of a shell — makes that
+  part the active one and gives it the keyboard, whatever had it before: the other part, the search field, the address bar, the preview.
+- It stays there: after ⌘F the search field does not take the keyboard back from the files or the terminal. ⌥⌘1–4 and ⌥⌘← / → work from the
+  search field and the address bar, too.
+- A click that only comes back to the files (from the terminal, from another window) never starts renaming the item under it.
+- With nothing selected in the icon view, an arrow key selects the first item (↑ / ←: the last).
+- Going into a folder and back, opening a tab, and stepping through files with the preview open cost the app less, and leave next to nothing behind.
+- A tab behind another one costs next to nothing: the terminal in it is not painted all the time and its folder is not measured again and again.
+  The moment it comes forward it shows what happened meanwhile.
+- An install, a build or a checkout that writes thousands of files below an open project does not make the window stutter.
+- Lane: Core `LauncherFits`, `MeasuredFolders`, `Observing/`, `PanePress`, `Terminal/TerminalActivity`; `Features/Launcher`, `Features/SplitView`, `Features/Search`
+  (`ToolbarSearchField`), `Features/Volumes`, `Features/StatusBar`, `Features/Preview`, `Features/Terminal` (Core `Terminal/ScreenDrawing`),
+  `Features/FolderSize`, `Shell/ShownWindow`.
 
 ---
 

@@ -12,6 +12,7 @@ struct SidebarView: View {
     private let state = SidebarState.shared
 
     var body: some View {
+        let _ = (state.rebuilds += 1)
         let model = context.model
         let sections = context.registry.sidebarSections.items
         let listSections = sections.filter { $0.placement == .list && $0.isOff?() != true }

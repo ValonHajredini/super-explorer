@@ -286,25 +286,33 @@ struct PreviewActionButtons: NSViewRepresentable {
             stack.removeArrangedSubview(view)
             view.removeFromSuperview()
         }
+        // a button that was made once is used again (X28: AppKit keeps some 2.5 KB for every control that leaves a window for good)
         for item in buttons {
-            let button = NSButton(title: item.title, target: coordinator, action: #selector(Coordinator.press(_:)))
-            button.identifier = NSUserInterfaceItemIdentifier(item.id)
-            button.bezelStyle = .rounded
-            button.controlSize = .regular
-            button.lineBreakMode = .byTruncatingTail
-            stack.addArrangedSubview(button)
+            stack.addArrangedSubview(
+                coordinator.made[item.id, orMake: {
+                    let button = NSButton(title: item.title, target: coordinator, action: #selector(Coordinator.press(_:)))
+                    button.identifier = NSUserInterfaceItemIdentifier(item.id)
+                    button.bezelStyle = .rounded
+                    button.controlSize = .regular
+                    button.lineBreakMode = .byTruncatingTail
+                    return button
+                }])
         }
         if !more.isEmpty {
             // a push button like the others that drops its menu under itself (Finder's own "More…")
-            let button = NSButton(title: String(localized: "More…"), target: coordinator, action: #selector(Coordinator.showMore(_:)))
-            button.identifier = NSUserInterfaceItemIdentifier("preview.more")
-            button.bezelStyle = .rounded
-            button.controlSize = .regular
-            stack.addArrangedSubview(button)
+            stack.addArrangedSubview(
+                coordinator.made["preview.more", orMake: {
+                    let button = NSButton(title: String(localized: "More…"), target: coordinator, action: #selector(Coordinator.showMore(_:)))
+                    button.identifier = NSUserInterfaceItemIdentifier("preview.more")
+                    button.bezelStyle = .rounded
+                    button.controlSize = .regular
+                    return button
+                }])
         }
     }
 
     @MainActor final class Coordinator: NSObject {
+        var made = KeptButtons()
         var actions: [String: PreviewActionsBar.Item] = [:]
         var signature: [String] = []
         var moreItems: [PreviewActionsBar.Item] = []
@@ -355,6 +363,20 @@ struct PreviewActionButtons: NSViewRepresentable {
     }
 }
 
+/// The buttons a row has made so far, by what they do: one that is needed again goes back in instead of a new one.
+@MainActor struct KeptButtons {
+    private var buttons: [String: NSButton] = [:]
+
+    subscript(id: String, orMake make: () -> NSButton) -> NSButton {
+        mutating get {
+            if let button = buttons[id] { return button }
+            let button = make()
+            buttons[id] = button
+            return button
+        }
+    }
+}
+
 extension PreviewActionContribution: Identifiable {}
 extension PreviewSectionContribution: Identifiable {}
 
@@ -400,23 +422,27 @@ struct PreviewHeaderButtons: NSViewRepresentable {
             view.removeFromSuperview()
         }
         for item in items {
-            let button = NSButton(
-                image: NSImage(systemSymbolName: item.symbol, accessibilityDescription: item.title) ?? NSImage(),
-                target: coordinator, action: #selector(Coordinator.press(_:)))
-            button.identifier = NSUserInterfaceItemIdentifier(item.id)
-            button.isBordered = false
-            button.bezelStyle = .toolbar
-            button.imagePosition = .imageOnly
-            button.contentTintColor = .secondaryLabelColor
-            button.toolTip = item.title
-            button.setAccessibilityLabel(item.title)
-            button.widthAnchor.constraint(equalToConstant: 28).isActive = true
-            button.heightAnchor.constraint(equalToConstant: 28).isActive = true
-            stack.addArrangedSubview(button)
+            stack.addArrangedSubview(
+                coordinator.made[item.id, orMake: {
+                    let button = NSButton(
+                        image: NSImage(systemSymbolName: item.symbol, accessibilityDescription: item.title) ?? NSImage(),
+                        target: coordinator, action: #selector(Coordinator.press(_:)))
+                    button.identifier = NSUserInterfaceItemIdentifier(item.id)
+                    button.isBordered = false
+                    button.bezelStyle = .toolbar
+                    button.imagePosition = .imageOnly
+                    button.contentTintColor = .secondaryLabelColor
+                    button.toolTip = item.title
+                    button.setAccessibilityLabel(item.title)
+                    button.widthAnchor.constraint(equalToConstant: 28).isActive = true
+                    button.heightAnchor.constraint(equalToConstant: 28).isActive = true
+                    return button
+                }])
         }
     }
 
     @MainActor final class Coordinator: NSObject {
+        var made = KeptButtons()
         var runs: [String: @MainActor () -> Void] = [:]
         var signature: [String] = []
         @objc func press(_ sender: NSButton) { sender.identifier.flatMap { runs[$0.rawValue] }?() }

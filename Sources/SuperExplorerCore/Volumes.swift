@@ -68,6 +68,40 @@ public struct VolumeInfo: Sendable, Equatable, Identifiable {
     }
 }
 
+/// How full a volume is. A value of its own (X28): which drives there are changes when one is plugged in, how full they are changes whenever
+/// any program writes a file — a view that lists the drives must not be redrawn for that.
+public struct VolumeSpace: Sendable, Equatable {
+    public var total: Int64?
+    public var available: Int64?
+
+    public init(total: Int64? = nil, available: Int64? = nil) {
+        self.total = total
+        self.available = available
+    }
+
+    /// Would anybody see a difference? The finest text that shows the free space (a tooltip's "412,34 GB available") moves in steps of
+    /// 10 MB; the few kilobytes every program on the Mac writes all the time are no reason to draw anything again.
+    public func looksLike(_ other: VolumeSpace) -> Bool {
+        guard total == other.total else { return false }
+        guard let available, let others = other.available else { return available == other.available }
+        return available == others || Formatting.formatSize(available) == Formatting.formatSize(others)
+    }
+}
+
+extension VolumeInfo {
+    public var space: VolumeSpace {
+        get { VolumeSpace(total: total, available: available) }
+        set { (total, available) = (newValue.total, newValue.available) }
+    }
+
+    /// The same volume without how full it is: what a list of the drives is made of.
+    public var withoutSpace: VolumeInfo {
+        var volume = self
+        volume.space = VolumeSpace()
+        return volume
+    }
+}
+
 public enum VolumeList {
     /// The boot volume first, then the disks inside the Mac, the external drives, the network — each by name
     /// (Finder's order, the way `localizedStandardCompare` reads names).

@@ -28,13 +28,11 @@ final class LauncherStore {
         var target: Target
     }
     private(set) var launches: [Launch] = []
-    /// What folders hold, as far as the "show when" conditions ask: per folder the patterns that were checked and the ones its names
-    /// matched (never the names — a 100,000-file folder costs two small sets). Read off the main thread by `refreshFit`.
-    struct Fit: Equatable {
-        var evaluated: Set<String>
-        var matched: Set<String>
+    /// What folders hold, as far as the "show when" conditions ask (`LauncherFits`, Core). Not observed itself: a bar follows the answers
+    /// of the one folder it shows (X28).
+    @ObservationIgnored let fits = LauncherFits { folder, patterns in
+        await LauncherNames.matched(in: folder, patterns: Array(patterns))
     }
-    private(set) var fitCache: [String: Fit] = [:]
 
     @ObservationIgnored private var started = false
     @ObservationIgnored private var home: String { AppServices.shared.environment.home.path }
@@ -146,41 +144,6 @@ final class LauncherStore {
         guard !moves.isEmpty, let next = LauncherFollow.rebased(sets, moves) else { return }
         sets = next
         save()
-    }
-
-    // MARK: what folders hold
-
-    /// The patterns the folder's names matched when it was last read (empty until the first read finished).
-    func matched(in folder: URL) -> Set<String> { fitCache[folder.path]?.matched ?? [] }
-
-    /// Has a read that covered all of `patterns` finished for the folder?
-    func covers(_ patterns: Set<String>, in folder: URL) -> Bool { patterns.isSubset(of: fitCache[folder.path]?.evaluated ?? []) }
-
-    @ObservationIgnored private var fitReads: [String: (patterns: Set<String>, again: Bool)] = [:]
-
-    /// Read the folder again and check `patterns` (and whatever it was asked before) against its names; observers of `fitCache` run
-    /// when the answer differs. One read per folder at a time: a request that arrives meanwhile is read right after it.
-    func refreshFit(in folder: URL, patterns: Set<String>) {
-        let path = folder.path
-        if let running = fitReads[path] {
-            fitReads[path] = (running.patterns.union(patterns), true)
-            return
-        }
-        fitReads[path] = (patterns, false)
-        Task { @MainActor [weak self] in
-            guard let self else { return }
-            while let job = self.fitReads[path] {
-                self.fitReads[path] = (job.patterns, false)
-                let wanted = job.patterns.union(self.fitCache[path]?.evaluated ?? [])
-                let matched = await LauncherNames.matched(in: folder, patterns: Array(wanted))
-                let fit = Fit(evaluated: wanted, matched: matched)
-                if self.fitCache[path] != fit {
-                    if self.fitCache.count >= 64, self.fitCache[path] == nil, let oldest = self.fitCache.keys.first { self.fitCache.removeValue(forKey: oldest) }
-                    self.fitCache[path] = fit
-                }
-                if self.fitReads[path]?.again != true { self.fitReads[path] = nil }
-            }
-        }
     }
 
     // MARK: e2e recording

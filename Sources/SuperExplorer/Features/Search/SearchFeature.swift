@@ -236,9 +236,13 @@ final class SearchFieldBinder: NSObject, NSSearchFieldDelegate, NSMenuDelegate {
         item.label = String(localized: "Search")
         item.paletteLabel = String(localized: "Search")
         item.toolTip = String(localized: "Search this folder and the folders in it (⌘F)")
+        // our own field, set up like the one the item makes by itself (it differs in these two)
+        let field = ToolbarSearchField()
+        field.alignment = .natural
+        field.cell?.isScrollable = true
+        item.searchField = field
         item.preferredWidthForSearchField = 240
         item.resignsFirstResponderWithCancel = false
-        let field = item.searchField
         field.delegate = self
         field.target = self
         field.action = #selector(fieldAction(_:))

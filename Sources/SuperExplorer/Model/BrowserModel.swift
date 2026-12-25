@@ -235,7 +235,12 @@ final class BrowserModel {
         for pane in state.tabs.flatMap(\.panes) { _ = paneEntries(pane.id) }
     }
 
-    func activatePane(_ id: PaneID) { state.activatePane(id) }
+    /// (The pane that is the active one already changes nothing: a write to `state`, even an equal one, makes everything that follows the
+    /// window look again.)
+    func activatePane(_ id: PaneID) {
+        guard state.activeTab.activePaneID != id else { return }
+        state.activatePane(id)
+    }
 
     // MARK: split panes (SP1: `Features/SplitView`; the rules are Core's `SplitLayout`)
 

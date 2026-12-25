@@ -67,6 +67,15 @@ final class LauncherFeature: Feature {
                 Command(id: "launcher.e2e-drag", order: 910, title: "E2E Launcher Sheet Drag") { ctx in
                     LauncherSetupSheet.runE2EDrag(in: ctx.window.window)
                 })
+            // …and the active pane's bar makes its buttons a thousand times: what that leaves behind would grow for as long as the app runs
+            app.commands.add(
+                Command(id: "launcher.e2e-rebuild", order: 911, title: "E2E Rebuild the Launcher Bar 1000 Times") { ctx in
+                    func bar(in view: NSView) -> LauncherBarView? {
+                        if let bar = view as? LauncherBarView { return bar }
+                        return view.subviews.lazy.compactMap(bar(in:)).first
+                    }
+                    ctx.window.window?.contentViewController?.paneController(ctx.paneID).flatMap { bar(in: $0.view) }?.e2eRebuild(1000)
+                })
         }
 
         app.testState.add(TestStateContribution(id: "launcher") { stateJSON() })
@@ -148,6 +157,8 @@ final class LauncherFeature: Feature {
         return [
             "sets": sets, "bar": bar, "launches": launches,
             "defaults": store.defaultItems.map(json), "e2eDrag": LauncherSetupSheet.lastE2EDrag,
+            // how much work the bars have made so far: at rest neither number grows (X28)
+            "work": ["folderReads": store.fits.reads, "rebuilds": LauncherBarView.rebuilds],
         ] as [String: Any]
     }
 }

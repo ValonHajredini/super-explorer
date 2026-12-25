@@ -22,6 +22,8 @@ final class SplitGridView: NSView, NSSplitViewDelegate {
     /// that pane is the one the user is in now.
     var onKeyboardMoved: ((PaneID) -> Void)?
     private var focusObservation: NSKeyValueObservation?
+    /// How often the window's keyboard went from one view to another (the test driver: it must not while nobody touches the app).
+    private(set) var keyboardMoves = 0
 
     private(set) var shape = SplitShape(layout: .single, panes: [])
     private(set) var sizes = SplitSizes.equal
@@ -211,7 +213,10 @@ final class SplitGridView: NSView, NSSplitViewDelegate {
             self, selector: #selector(windowShowedOrHid), name: NSWindow.didChangeOcclusionStateNotification, object: window)
         // `firstResponder` is KVO-compliant and only ever changes on the main thread
         focusObservation = window.observe(\.firstResponder) { [weak self] _, _ in
-            MainActor.assumeIsolated { self?.keyboardMoved() }
+            MainActor.assumeIsolated {
+                self?.keyboardMoves += 1
+                self?.keyboardMoved()
+            }
         }
     }
 
@@ -466,10 +471,11 @@ final class SplitGridView: NSView, NSSplitViewDelegate {
         }
     }
 
-    func containerFrames() -> [PaneID: NSRect] {
+    /// Each pane's frame in window coordinates (from the top left); `visible`: only the part the toolbar, the sidebar and the bars leave.
+    func containerFrames(visible: Bool = false) -> [PaneID: NSRect] {
         var out: [PaneID: NSRect] = [:]
         for (id, container) in containers {
-            let r = container.convert(container.bounds, to: nil)
+            let r = container.convert(visible ? container.safeAreaRect : container.bounds, to: nil)
             out[id] = NSRect(x: r.minX, y: (window?.contentView?.bounds.height ?? 0) - r.maxY, width: r.width, height: r.height)
         }
         return out

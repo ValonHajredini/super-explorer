@@ -31,9 +31,12 @@ nonisolated final class PublishedFolderSizes: FolderSizeSource {
     var count: Int { state.withLock { $0.count } }
 
     func set(_ bytes: Int64?, for folder: URL) { state.withLock { $0[folder] = bytes } }
-    func remove(under root: URL) {
+    /// These folders and everything inside them.
+    func remove(under folders: [URL]) {
+        let roots = Set(folders.map(\.fileNormalized.path))
+        guard !roots.isEmpty else { return }
         state.withLock { sizes in
-            for key in sizes.keys where key == root || PathUtil.isInside(key, of: root) { sizes[key] = nil }
+            for key in sizes.keys where PathUtil.lies(key.path, atOrBelow: roots) { sizes[key] = nil }
         }
     }
 }
@@ -92,6 +95,8 @@ final class FolderSizeStore {
     /// The folders each window selected / shows on its card: their walks report progress.
     @ObservationIgnored private var selectedByOwner: [String: Set<URL>] = [:]
     @ObservationIgnored private var watcher: FolderSizeWatcher?
+    /// The folders with an answer or a walk, for the watcher's queue: it tells the main thread about these only.
+    @ObservationIgnored private let measured = MeasuredFolders()
     @ObservationIgnored private var watchRoots: [String: Set<String>] = [:]
     @ObservationIgnored private(set) var watchBatches = 0
     @ObservationIgnored private(set) var invalidations = 0
@@ -166,47 +171,31 @@ final class FolderSizeStore {
 
     // MARK: changes
 
-    /// The folders where something changed (the watcher's batch). `rescan` = events were lost: everything below it is out of date.
-    func noteChanges(_ folders: [URL], rescan: URL?) {
+    /// Something changed in or below these measured folders (the watcher has looked for them already: `MeasuredFolders`).
+    func noteChanges(_ folders: [URL]) {
         watchBatches += 1
-        let t = now()
-        if let rescan { scheduler.invalidate(under: rescan, now: t) }
-        // only a folder with an answer (or a walk) has anything to go stale: look the ancestors up by their path before making URLs
-        for folder in folders {
-            var path = folder.path
-            while true {
-                if let known = knownURL(path) { scheduler.invalidate(under: known, now: t); invalidations += 1; break }
-                guard let slash = path.lastIndex(of: "/"), slash != path.startIndex else { break }
-                path = String(path[..<slash])
-            }
-        }
+        invalidations += folders.count
+        scheduler.invalidate(under: folders, now: now())
         reconcile()
     }
 
-    private func knownURL(_ path: String) -> URL? {
-        let url = PathUtil.url(path)
-        return scheduler.result(of: url) != nil || scheduler.isRunning(url) ? url : nil
-    }
-
+    /// One operation can carry thousands of items: the folders they lie in are few.
     private func noteJournal(_ entry: JournalEntry) {
-        let t = now()
-        for item in entry.items {
-            for url in [item.from, item.to].compactMap({ $0 }) {
-                scheduler.invalidate(under: url.parentFolder, now: t)
-                if entry.op == .trash || entry.op == .move || entry.op == .rename, url == item.from {
-                    scheduler.forget(under: url)
-                    published.remove(under: url)
-                }
-            }
-        }
+        let places = Set(entry.items.lazy.flatMap { [$0.from, $0.to].compactMap { $0 } }.map { PathUtil.parent(of: $0.path) })
+        scheduler.invalidate(under: places.map { PathUtil.url($0) }, now: now())
+        if entry.op == .trash || entry.op == .move || entry.op == .rename { forgetResults(under: entry.items.compactMap(\.from)) }
         reconcile()
     }
 
     /// The folder is gone (its volume was ejected, it was trashed): forget it and everything below.
     func forget(under folder: URL) {
-        scheduler.forget(under: folder)
-        published.remove(under: folder)
+        forgetResults(under: [folder])
         version += 1
+    }
+
+    private func forgetResults(under folders: [URL]) {
+        scheduler.forget(under: folders)
+        published.remove(under: folders)
     }
 
     // MARK: walking
@@ -250,6 +239,9 @@ final class FolderSizeStore {
         nextWalkID += 1
         let id = nextWalkID
         stats.started += 1
+        // (what was forgotten or given up since stays in there until it has become most of it)
+        if measured.count > 1_000 + 2 * scheduler.results.count { measured.replace(with: Array(scheduler.results.keys) + scheduler.running.keys) }
+        measured.insert(folder)
         let report = reporter(for: folder, id: id)
         let task = Task(priority: .utility) { [weak self] in
             let totals = await Self.walk(folder, report: report)
@@ -318,7 +310,7 @@ final class FolderSizeStore {
             return
         }
         if watcher == nil {
-            watcher = FolderSizeWatcher { [weak self] folders, rescan in self?.noteChanges(folders, rescan: rescan) }
+            watcher = FolderSizeWatcher(measured: measured) { [weak self] folders in self?.noteChanges(folders) }
         }
         watcher?.setRoots(wanted)
     }

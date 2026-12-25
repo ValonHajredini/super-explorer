@@ -120,13 +120,40 @@ final class ShellProcess {
         return tcgetattr(master, &modes) == 0 && modes.c_lflag & tcflag_t(ICANON) != 0
     }
 
+    /// The processor time that everything in the process group which has the terminal has used so far, its ended children included (a
+    /// compiler's many short-lived helpers): whether a command does anything or only waits (X28). About 15 µs.
+    var processorTime: ShellActivity.ProcessorTime? {
+        guard exitStatus == nil, !ended else { return nil }
+        let group = foregroundJob ?? pid
+        var ticks: UInt64 = 0
+        for member in Self.members(ofGroup: group) {
+            var usage = rusage_info_v1()
+            let result = withUnsafeMutablePointer(to: &usage) { pointer in
+                pointer.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) { proc_pid_rusage(member, RUSAGE_INFO_V1, $0) }
+            }
+            guard result == 0 else { continue }  // it has just ended, or it is somebody else's (`sudo`)
+            ticks += usage.ri_user_time + usage.ri_system_time + usage.ri_child_user_time + usage.ri_child_system_time
+        }
+        return ShellActivity.ProcessorTime(group: group, seconds: Double(ticks) * Self.secondsPerTick)
+    }
+
+    /// The system counts processor time in its own clock's ticks (on Apple silicon not nanoseconds).
+    private static let secondsPerTick: Double = {
+        var base = mach_timebase_info()
+        mach_timebase_info(&base)
+        return Double(base.numer) / Double(max(1, base.denom)) / 1e9
+    }()
+
+    private static func members(ofGroup group: pid_t) -> [pid_t] {
+        var members = [pid_t](repeating: 0, count: 64)
+        let count = proc_listpgrppids(group, &members, Int32(members.count * MemoryLayout<pid_t>.size))
+        return members.prefix(Int(max(0, count))).filter { $0 > 0 }
+    }
+
     /// What runs in the process group `group`, as a command line — of its leader, or of another member when the leader has ended
     /// (the first program of a pipeline).
     static func commandLine(ofGroup group: pid_t) -> String? {
-        var members = [pid_t](repeating: 0, count: 64)
-        let count = proc_listpgrppids(group, &members, Int32(members.count * MemoryLayout<pid_t>.size))
-        let others = members.prefix(Int(max(0, count))).filter { $0 > 0 && $0 != group }
-        for pid in [group] + others {
+        for pid in [group] + members(ofGroup: group).filter({ $0 != group }) {
             if let line = ProcessArguments.commandLine(ProcessArguments.parse(arguments(of: pid))) { return line }
         }
         return nil

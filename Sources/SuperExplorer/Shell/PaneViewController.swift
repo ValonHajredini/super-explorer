@@ -94,6 +94,22 @@ final class PaneViewController: NSViewController {
         guard let window = view.window else { return }
         if let focusable = (contentController as? FocusableContent)?.focusTarget { window.makeFirstResponder(focusable) }
     }
+
+    /// A press on `pressed`, somewhere in this pane, has been handled (`PaneActivation`): the part it was in gets the keyboard, unless it
+    /// has it already or the user is typing elsewhere and only used a control here (the rule is Core's `PanePress`).
+    func takeKeyboard(pressed: NSView?, paneWasActive: Bool, onControl: Bool) {
+        guard context.isActivePane, let window = view.window, let content = contentController as? FocusableContent else { return }
+        // of a terminal that is split, the shell that was pressed
+        let part = pressed.flatMap { content.focusPart(containing: $0) }
+        let keyboard: PanePress.Keyboard
+        if let holder = window.firstResponder as? NSView, holder.isDescendant(of: part?.area ?? view) {
+            keyboard = .here
+        } else {
+            keyboard = (window.firstResponder as? NSText)?.isEditable == true ? .typingElsewhere : .elsewhere
+        }
+        guard PanePress.takesKeyboard(from: keyboard, paneWasActive: paneWasActive, onControl: part == nil && onControl) else { return }
+        window.makeFirstResponder(part?.target ?? content.focusTarget)
+    }
 }
 
 /// A pane view that can say where it is scrolled (N1): `PaneViewController` asks it as the pane leaves a folder, the model
@@ -106,4 +122,11 @@ protocol ScrollStateful: AnyObject {
 /// A pane view that can take the keyboard (the list's table).
 protocol FocusableContent: AnyObject {
     var focusTarget: NSView { get }
+    /// A view with several parts that can each have the keyboard (a terminal's shells): the part `pressed` is in, and what takes the
+    /// keyboard for it. `nil` = the press was in none of them (the default).
+    func focusPart(containing pressed: NSView) -> (area: NSView, target: NSView)?
+}
+
+extension FocusableContent {
+    func focusPart(containing pressed: NSView) -> (area: NSView, target: NSView)? { nil }
 }

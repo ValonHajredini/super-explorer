@@ -320,7 +320,7 @@ public enum LauncherRules {
     }
 
     /// The same, from what a folder's names already matched: a bar that updates on every selection change must not run globs over
-    /// a 100,000-name listing each time — the folder is read and matched once, off the main thread (`LauncherStore.refreshFit`).
+    /// a 100,000-name listing each time — the folder is read and matched once, off the main thread (`LauncherFits`).
     public static func visible(_ items: [LauncherItem], matched: Set<String>) -> [LauncherItem] {
         items.filter { $0.showWhen.holds(matched: matched) }
     }

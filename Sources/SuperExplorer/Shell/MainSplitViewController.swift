@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import SuperExplorerCore
 
 /// sidebar | content | inspectors (the preview pane): the standard Liquid Glass layout of a macOS 26 app. The sidebar is the system's
 /// sidebar (`NSSplitViewItem(sidebarWithViewController:)`); it and the inspectors start below the toolbar, because the title

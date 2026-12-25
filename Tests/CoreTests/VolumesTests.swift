@@ -75,4 +75,27 @@ struct VolumesTests {
         #expect(AppEnvironment(env: ["SE_E2E": "1", "SE_VOLUMES_DIR": "/private/tmp/vols/"], realHome: real).volumesDir == PathUtil.url("/private/tmp/vols"))
         #expect(AppEnvironment(env: ["SE_E2E": "1"], realHome: real).volumesDir == nil)
     }
+
+    /// X28: every program on the Mac writes to the disk all the time; the sidebar and the bars are drawn again only for a number that reads differently.
+    @Test func theFreeSpaceIsNewsOnlyWhenItReadsDifferently() {
+        let gigabyte: Int64 = 1_000_000_000
+        let full = VolumeSpace(total: 494 * gigabyte, available: 120 * gigabyte)
+        #expect(full.looksLike(VolumeSpace(total: 494 * gigabyte, available: 120 * gigabyte + 80_000)))  // a log line
+        #expect(!full.looksLike(VolumeSpace(total: 494 * gigabyte, available: 119 * gigabyte)))
+        #expect(!full.looksLike(VolumeSpace(total: 494 * gigabyte, available: 120 * gigabyte + 50_000_000)))  // the tooltip says it
+        #expect(!full.looksLike(VolumeSpace(total: 500 * gigabyte, available: 120 * gigabyte)))
+        #expect(!full.looksLike(VolumeSpace()) && !VolumeSpace().looksLike(full))
+        #expect(VolumeSpace().looksLike(VolumeSpace()))
+        // nearly full, in small steps: every megabyte is told
+        #expect(!VolumeSpace(total: gigabyte, available: 12_000_000).looksLike(VolumeSpace(total: gigabyte, available: 9_000_000)))
+    }
+
+    /// What lists the drives is the same list whatever is written to them; what shows how full they are gets the numbers.
+    @Test func aListOfDrivesDoesNotKnowHowFullTheyAre() {
+        let before = vol("T7", "/Volumes/T7", .external, total: 2_000, available: 1_500), after = vol("T7", "/Volumes/T7", .external, total: 2_000, available: 900)
+        #expect(before != after)
+        #expect(before.withoutSpace == after.withoutSpace)
+        #expect(before.withoutSpace.usedFraction == nil && before.withoutSpace.canEject && before.withoutSpace.name == "T7")
+        #expect(before.space == VolumeSpace(total: 2_000, available: 1_500))
+    }
 }

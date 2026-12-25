@@ -46,9 +46,11 @@ public enum FileMenuTitles {
 }
 
 /// When a click on a name starts a rename, Finder's way: the item was the ONLY one selected before the click, it is a plain
-/// single click (no ⇧ ⌘ ⌥ ⌃), and no second click follows within the double-click interval (then it is an open).
+/// single click (no ⇧ ⌘ ⌥ ⌃), and no second click follows within the double-click interval (then it is an open). The files were what
+/// the user was in: a click that comes back to them — from the terminal beside them, the search field, another window — only means "here".
 public enum RenameArming {
-    public static func shouldArm(selectedBeforeClick: [URL], clicked: URL, clickCount: Int, hasModifiers: Bool) -> Bool {
-        !hasModifiers && clickCount == 1 && selectedBeforeClick.count == 1 && selectedBeforeClick[0].fileNormalized == clicked.fileNormalized
+    public static func shouldArm(selectedBeforeClick: [URL], clicked: URL, clickCount: Int, hasModifiers: Bool, filesHadTheKeyboard: Bool) -> Bool {
+        filesHadTheKeyboard && !hasModifiers && clickCount == 1 && selectedBeforeClick.count == 1
+            && selectedBeforeClick[0].fileNormalized == clicked.fileNormalized
     }
 }

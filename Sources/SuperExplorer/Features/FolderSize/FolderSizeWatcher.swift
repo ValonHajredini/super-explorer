@@ -1,11 +1,13 @@
 import CoreServices
 import Foundation
+import SuperExplorerCore
 import Synchronization
 
-/// Tells the store which folders had something happen inside them: one FSEvents stream per folder it is asked to watch (a pane's folder —
-/// FSEvents is recursive, so every folder that is measured on that pane's behalf is below it). Events are coalesced over half a second,
-/// reduced to the set of folders where something changed (a file written, created, removed or renamed: its folder), mapped back to the
-/// spelling the app uses for the root (`/tmp/x` — FSEvents says `/private/tmp/x`) and handed over as one batch.
+/// Tells the store which measured folders had something happen inside them: one FSEvents stream per folder it is asked to watch (a pane's
+/// folder — FSEvents is recursive, so every folder that is measured on that pane's behalf is below it). Events are coalesced over half a
+/// second, reduced to the set of folders where something changed (a file written, created, removed or renamed: its folder), mapped back to
+/// the spelling the app uses for the root (`/tmp/x` — FSEvents says `/private/tmp/x`), and then to the measured folders they lie in
+/// (`MeasuredFolders`), all on the watcher's queue: a build that writes ten thousand files is one short message to the main thread.
 ///
 /// A brand-new stream is blind for a moment ("a stream that never started"): `liveRoots` lists the streams that have been running long
 /// enough to be trusted — the e2e waits for that before changing a folder, a user never could.
@@ -14,10 +16,12 @@ final class FolderSizeWatcher {
     fileprivate nonisolated final class Box: Sendable {
         let realRoot: String
         let root: String
-        let deliver: @Sendable (_ folders: [String], _ rescan: Bool) -> Void
-        init(realRoot: String, root: String, deliver: @escaping @Sendable (_ folders: [String], _ rescan: Bool) -> Void) {
+        let measured: MeasuredFolders
+        let deliver: @Sendable (_ folders: [URL]) -> Void
+        init(realRoot: String, root: String, measured: MeasuredFolders, deliver: @escaping @Sendable (_ folders: [URL]) -> Void) {
             self.realRoot = realRoot
             self.root = root
+            self.measured = measured
             self.deliver = deliver
         }
     }
@@ -73,9 +77,11 @@ final class FolderSizeWatcher {
 
     private var streams: [String: Stream] = [:]
     private let queue = DispatchQueue(label: "app.superexplorer.folder-size-watch", qos: .utility)
-    private let onChange: @MainActor (_ folders: [URL], _ rescan: URL?) -> Void
+    private let measured: MeasuredFolders
+    private let onChange: @MainActor (_ folders: [URL]) -> Void
 
-    init(onChange: @escaping @MainActor (_ folders: [URL], _ rescan: URL?) -> Void) {
+    init(measured: MeasuredFolders, onChange: @escaping @MainActor (_ folders: [URL]) -> Void) {
+        self.measured = measured
         self.onChange = onChange
     }
 
@@ -97,11 +103,7 @@ final class FolderSizeWatcher {
     private func start(_ root: String) {
         let real = URL(fileURLWithPath: root).realPath
         let handler = onChange
-        let box = Box(realRoot: real, root: root) { folders, rescan in
-            Task { @MainActor in
-                handler(folders.map { URL(fileURLWithPath: $0) }, rescan ? URL(fileURLWithPath: root) : nil)
-            }
-        }
+        let box = Box(realRoot: real, root: root, measured: measured) { folders in Task { @MainActor in handler(folders) } }
         let stream = Stream()
         streams[root] = stream
         let queue = queue
@@ -118,7 +120,7 @@ final class FolderSizeWatcher {
     isolated deinit { stopAll() }
 }
 
-/// FSEvents callback (the watcher's queue): the folders something changed in, as a unique list.
+/// FSEvents callback (the watcher's queue): the measured folders something changed in, each once.
 private nonisolated func folderSizeCallback(
     _ stream: ConstFSEventStreamRef, _ info: UnsafeMutableRawPointer?, _ count: Int,
     _ paths: UnsafeMutableRawPointer, _ flags: UnsafePointer<FSEventStreamEventFlags>,
@@ -128,34 +130,27 @@ private nonisolated func folderSizeCallback(
     let box = Unmanaged<FolderSizeWatcher.Box>.fromOpaque(info).takeUnretainedValue()
     let list = unsafeBitCast(paths, to: CFArray.self) as? [String] ?? []
     var folders = Set<String>()
-    var rescan = false
+    var isLost = false
     let lost = FSEventStreamEventFlags(
         kFSEventStreamEventFlagMustScanSubDirs | kFSEventStreamEventFlagUserDropped | kFSEventStreamEventFlagKernelDropped
             | kFSEventStreamEventFlagRootChanged)
     let isFolder = FSEventStreamEventFlags(kFSEventStreamEventFlagItemIsDir)
     for (i, path) in list.enumerated() {
         let flag = i < count ? flags[i] : 0
-        if flag & lost != 0 { rescan = true }
+        if flag & lost != 0 { isLost = true }
         // a file changed: its folder is where the size changed. A folder that was made / removed / renamed: its parent holds the entry,
         // and the folder itself is what changed too (the folder that was removed is gone; a made one is empty)
-        folders.insert(parentPath(of: path))
+        folders.insert(PathUtil.parent(of: path))
         if flag & isFolder != 0 { folders.insert(path) }
-        if folders.count > 4_000 {
-            rescan = true
-            break
-        }
     }
-    let real = box.realRoot, root = box.root
-    let mapped = folders.map { path -> String in
-        if path == real { return root }
-        if path.hasPrefix(real + "/") { return root + path.dropFirst(real.count) }
-        return path
-    }
-    box.deliver(rescan ? [] : mapped, rescan)
-}
-
-private nonisolated func parentPath(of path: String) -> String {
-    guard let slash = path.lastIndex(of: "/") else { return path }
-    let parent = String(path[..<slash])
-    return parent.isEmpty ? "/" : parent
+    let real = box.realRoot, root = box.root, inside = real + "/"
+    let due = isLost
+        ? box.measured.all(in: root)
+        : box.measured.nearest(
+            above: folders.lazy.map { path in
+                if real == root { return path }
+                if path == real { return root }
+                return path.hasPrefix(inside) ? root + path.dropFirst(real.count) : path
+            })
+    if !due.isEmpty { box.deliver(due) }
 }

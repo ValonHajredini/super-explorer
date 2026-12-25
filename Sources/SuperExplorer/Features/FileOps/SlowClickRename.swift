@@ -47,7 +47,12 @@ final class SlowClickRename {
         let ctx = controller.context.commandContext()
         guard !ctx.isEditingText, let url = nameURL(under: event, in: window) else { return }
         let modifiers = !event.modifierFlags.intersection([.command, .shift, .option, .control]).isEmpty
-        guard RenameArming.shouldArm(selectedBeforeClick: ctx.pane.selection, clicked: url, clickCount: event.clickCount, hasModifiers: modifiers)
+        // before this very click: the window was the key one and the keyboard in the pane (an e2e app's windows need not be key)
+        let hadKeyboard = ctx.keyboardIsInPane && (window.isKeyWindow || AppServices.shared.environment.isE2E)
+        guard
+            RenameArming.shouldArm(
+                selectedBeforeClick: ctx.pane.selection, clicked: url, clickCount: event.clickCount, hasModifiers: modifiers,
+                filesHadTheKeyboard: hadKeyboard)
         else { return }
         downPoint = event.locationInWindow
         let paneID = ctx.paneID

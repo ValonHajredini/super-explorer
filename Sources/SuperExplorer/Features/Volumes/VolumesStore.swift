@@ -2,9 +2,11 @@ import AppKit
 import Observation
 import SuperExplorerCore
 
-/// The Locations: this Mac's boot volume and every drive, disk image and network share that is mounted, with their free
-/// space. One store for the app. It follows `NSWorkspace`'s didMount / didUnmount / didRename notifications — plug a drive
-/// in and its row appears, eject it and the row goes and any pane that was inside it moves home.
+/// The Locations: this Mac's boot volume and every drive, disk image and network share that is mounted, and how full each is. One store
+/// for the app. The two are apart on purpose (X28): `volumes` changes when a drive comes or goes, `space` whenever anything on the Mac
+/// writes to a disk — while both were one list, every change of a few kilobytes rebuilt the whole sidebar of every tab. It follows
+/// `NSWorkspace`'s didMount / didUnmount / didRename notifications — plug a drive in and its row appears, eject it and the row goes and any
+/// pane that was inside it moves home.
 ///
 /// Under `SE_E2E=1` with `SE_VOLUMES_DIR` the list is that folder's contents instead (see `VolumeLister.fixture`), a change
 /// to the folder counts as a mount / unmount, and Eject only records the request (a drive whose folder holds a file named
@@ -13,7 +15,11 @@ import SuperExplorerCore
 final class VolumesStore {
     static let shared = VolumesStore()
 
+    /// What is mounted — WITHOUT how full it is (`total` and `available` are nil): the rows of Locations and every "which drive is this
+    /// folder on" read this.
     private(set) var volumes: [VolumeInfo] = []
+    /// How full each volume is, by its path. Only what shows the numbers reads it (through `volume(for:)`).
+    private var space: [String: VolumeSpace] = [:]
     /// Eject requests the fixture mode recorded (the test state reports them), as the paths asked about.
     private(set) var recordedEjects: [String] = []
 
@@ -35,7 +41,7 @@ final class VolumesStore {
         // this Mac is there from the first frame; the rest of the list (and every number) is read off the main thread
         if let directory = fixtureDirectory {
             // a test never shows the developer's own disk name, not even for the first frame (a local temp folder: instant)
-            volumes = VolumeLister.fixture(directory, capacity: false)
+            volumes = VolumeLister.fixture(directory, capacity: false).map(\.withoutSpace)
         } else {
             volumes = [VolumeInfo(name: FileManager.default.displayName(atPath: "/"), path: "/", kind: .boot)]
         }
@@ -68,8 +74,16 @@ final class VolumesStore {
 
     // MARK: reading
 
-    /// The volume a folder lives on.
-    func volume(for url: URL) -> VolumeInfo? { VolumeList.volume(for: url.path, in: volumes) }
+    /// The volume a folder lives on and how full it is. A view that reads this is drawn again when the free space changes: ask `mount(for:)`
+    /// when the numbers are not shown.
+    func volume(for url: URL) -> VolumeInfo? {
+        guard var volume = mount(for: url) else { return nil }
+        volume.space = space[volume.path] ?? VolumeSpace()
+        return volume
+    }
+
+    /// The volume a folder lives on, without how full it is.
+    func mount(for url: URL) -> VolumeInfo? { VolumeList.volume(for: url.path, in: volumes) }
 
     /// Read every volume again (off the main thread) and publish what changed. Several asks at once collapse into one more pass.
     func refresh() async {
@@ -92,17 +106,22 @@ final class VolumesStore {
     /// Re-read just the free space of the volume `url` is on (navigation, the disk card's 30 s tick) — no full listing, so a
     /// slow network share is not asked about every time a folder opens.
     func refreshCapacity(for url: URL) async {
-        guard let volume = volume(for: url) else { return }
-        let numbers = await Self.capacity(of: volume.path)
-        guard let index = volumes.firstIndex(where: { $0.path == volume.path }) else { return }
-        guard volumes[index].total != numbers.total || volumes[index].available != numbers.available else { return }
-        volumes[index].total = numbers.total
-        volumes[index].available = numbers.available
+        guard let volume = mount(for: url) else { return }
+        let fresh = await Self.capacity(of: volume.path)
+        guard volumes.contains(where: { $0.path == volume.path }) else { return }  // it was ejected meanwhile
+        show(fresh, for: volume.path)
+    }
+
+    /// Publish the numbers when somebody would see the difference (an assignment alone redraws everything that shows them).
+    private func show(_ fresh: VolumeSpace, for path: String) {
+        guard !(space[path] ?? VolumeSpace()).looksLike(fresh) else { return }
+        space[path] = fresh
     }
 
     @concurrent
-    private nonisolated static func capacity(of path: String) async -> (total: Int64?, available: Int64?) {
-        VolumeLister.capacity(ofVolumeAt: path)
+    private nonisolated static func capacity(of path: String) async -> VolumeSpace {
+        let numbers = VolumeLister.capacity(ofVolumeAt: path)
+        return VolumeSpace(total: numbers.total, available: numbers.available)
     }
 
     @concurrent
@@ -112,10 +131,14 @@ final class VolumesStore {
     }
 
     private func apply(_ fresh: [VolumeInfo]) {
-        guard fresh != volumes else { return }
-        let gone = VolumeList.removed(from: volumes, to: fresh).filter { $0.kind != .boot }
-        volumes = fresh
-        if !gone.isEmpty { moveAwayFrom(gone) }
+        for volume in fresh { show(volume.space, for: volume.path) }
+        let listed = fresh.map(\.withoutSpace)
+        guard listed != volumes else { return }
+        let gone = VolumeList.removed(from: volumes, to: listed)
+        for volume in gone { space[volume.path] = nil }
+        volumes = listed
+        let left = gone.filter { $0.kind != .boot }
+        if !left.isEmpty { moveAwayFrom(left) }
     }
 
     /// A pane that was browsing a volume that is no longer there goes home (there is no folder left to show).

@@ -26,6 +26,12 @@ final class TerminalViewController: NSViewController, FocusableContent {
     /// The focused shell's screen: where the pane's keys go.
     var focusTarget: NSView { session(pane?.focusedShell ?? TerminalShellID(pane: context.paneID)).view }
 
+    /// The shell that was pressed: on its text, its caret, its scroll bar or the rim round it (X28). A divider is in none.
+    func focusPart(containing pressed: NSView) -> (area: NSView, target: NSView)? {
+        guard let id = host.shellID(containing: pressed), let container = host.container(of: id) else { return nil }
+        return (container, session(id).view)
+    }
+
     /// The shells' arrangement as the screen shows it (the test driver, the split commands).
     var splitHost: TerminalSplitHostView { host }
 

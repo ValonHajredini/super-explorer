@@ -133,6 +133,21 @@ class IconCollectionView: NSCollectionView {  // not final: the gallery's strip 
 
     private var pendingCollapse: (item: IndexPath, point: NSPoint)?
 
+    // an arrow key with nothing selected (a press on the empty room of the grid leaves it so) starts at an end of the grid, as in Finder;
+    // the collection view does nothing then, and the keys seem dead although the grid has the keyboard (X28)
+    override func moveLeft(_ sender: Any?) { if !startSelection(.left) { super.moveLeft(sender) } }
+    override func moveRight(_ sender: Any?) { if !startSelection(.right) { super.moveRight(sender) } }
+    override func moveUp(_ sender: Any?) { if !startSelection(.up) { super.moveUp(sender) } }
+    override func moveDown(_ sender: Any?) { if !startSelection(.down) { super.moveDown(sender) } }
+
+    private func startSelection(_ direction: GridSelection.Direction) -> Bool {
+        guard selectionIndexPaths.isEmpty, let onTypeSelect,
+            let index = GridSelection.start(direction, count: typeSelectEntries?().count ?? 0)
+        else { return false }
+        onTypeSelect(index)
+        return true
+    }
+
     override func moveLeftAndModifySelection(_ sender: Any?) { onExtend?(.left) }
     override func moveRightAndModifySelection(_ sender: Any?) { onExtend?(.right) }
     override func moveUpAndModifySelection(_ sender: Any?) { onExtend?(.up) }

@@ -189,19 +189,112 @@ struct TerminalActivityTests {
 
     // MARK: what runs
 
-    @Test("A plain command works for as long as it runs, however quiet; when it ends unseen it is finished")
+    @Test("A plain command works while it shows it; one that does nothing rests after ten seconds, and is finished when it ends unseen")
     func aPlainCommand() {
         var shell = ShellActivity()
         shell.seen(now: 0)
         #expect(shell.activity(now: 0) == .idle)
         shell.observe(job: .command, now: 1)
-        #expect(shell.activity(now: 1) == .working)
-        shell.observe(job: .command, now: 600)
-        #expect(shell.activity(now: 600) == .working, "`sleep 600` prints nothing and still runs")
+        #expect(shell.activity(now: 1) == .working, "whatever was just started works, `sleep 5` too")
+        shell.observe(job: .command, now: 10)
+        #expect(shell.activity(now: 10) == .working)
+        for second in 11...600 {
+            shell.observe(job: .command, now: Double(second))
+            #expect(shell.activity(now: Double(second)) == .idle, "`sleep 600` prints nothing and does nothing (second \(second))")
+        }
         shell.observe(job: .none, now: 601)
         #expect(shell.activity(now: 601) == .finished)
         shell.seen(now: 700)
         #expect(shell.activity(now: 700) == .idle)
+    }
+
+    /// Looks at a plain command once a second, as the footer does. `line` = does it print in that second, `share` = its processor use.
+    private func watch(
+        _ shell: inout ShellActivity, _ seconds: ClosedRange<Int>, used: inout Double, share: Double, group: Int32 = 100,
+        prints: (Int) -> Int = { _ in 0 }
+    ) -> [TerminalActivity] {
+        seconds.map { second in
+            let lines = prints(second)
+            for line in 0..<lines { shell.output(now: Double(second) - 1 + Double(line) / Double(lines)) }
+            used += share
+            shell.observe(job: .command, processor: .init(group: group, seconds: used), now: Double(second))
+            return shell.activity(now: Double(second))
+        }
+    }
+
+    @Test("A dev server: it spins while it builds, rests while it waits, does not wake for a request in its log, and spins for a rebuild")
+    func aDevServer() {
+        var shell = ShellActivity()
+        var used = 0.0
+        shell.seen(now: 0)
+        // half a minute of compiling, a progress line ten times a second
+        #expect(watch(&shell, 1...30, used: &used, share: 1.8, prints: { _ in 10 }).allSatisfy { $0 == .working })
+        // "listening on 4200" — then a day of waiting, the processor at the 0.2 % a real one was measured at
+        let waiting = watch(&shell, 31...86_400, used: &used, share: 0.002)
+        #expect(waiting.prefix(9).allSatisfy { $0 == .working })
+        #expect(waiting.dropFirst(10).allSatisfy { $0 == .idle }, "it does not spin for ever")
+        // a page that asks every three seconds, each a line in the log
+        let requests = watch(&shell, 86_401...87_000, used: &used, share: 0.01, prints: { $0 % 3 == 0 ? 1 : 0 })
+        #expect(requests.allSatisfy { $0 == .idle })
+        // a file was saved: it compiles for four seconds
+        let rebuild = watch(&shell, 87_001...87_004, used: &used, share: 1.2, prints: { _ in 5 })
+        #expect(rebuild.suffix(3).allSatisfy { $0 == .working })
+        let after = watch(&shell, 87_005...87_100, used: &used, share: 0.002)
+        #expect(after.last == .idle)
+        #expect(!after.contains(.finished), "a server is not finished, it waits")
+        // …and when it goes away unseen, that is news
+        shell.observe(job: .none, now: 87_200)
+        #expect(shell.activity(now: 87_200) == .finished)
+    }
+
+    @Test("A compiler that prints nothing for an hour works: it uses the processor")
+    func aSilentCompiler() {
+        var shell = ShellActivity()
+        var used = 0.0
+        #expect(watch(&shell, 1...3600, used: &used, share: 0.9).allSatisfy { $0 == .working })
+        // …and one that is polled for changes does not
+        let polling = watch(&shell, 3601...4000, used: &used, share: 0.08)
+        #expect(polling.last == .idle)
+    }
+
+    @Test("A progress line once a second is work, whatever it costs (a download); one every few seconds is not")
+    func aSlowTalker() {
+        var shell = ShellActivity()
+        var used = 0.0
+        #expect(watch(&shell, 1...300, used: &used, share: 0.01, prints: { _ in 1 }).allSatisfy { $0 == .working })
+        let sparse = watch(&shell, 301...600, used: &used, share: 0.01, prints: { $0 % 5 == 0 ? 1 : 0 })
+        #expect(sparse.last == .idle)
+    }
+
+    @Test("A loop runs one command after the other: each is a group of its own, and a small number after a big one is no work")
+    func aLoop() {
+        var shell = ShellActivity()
+        shell.seen(now: 0)
+        for second in 1...60 {
+            shell.observe(job: .command, processor: .init(group: Int32(200 + second), seconds: second % 2 == 0 ? 0.001 : 500), now: Double(second))
+        }
+        #expect(shell.activity(now: 60) == .idle)
+        // the processes' total may fall (one of a pipeline ended): that is no work either
+        shell.observe(job: .command, processor: .init(group: 300, seconds: 90), now: 61)
+        shell.observe(job: .command, processor: .init(group: 300, seconds: 5), now: 62)
+        #expect(shell.activity(now: 62) == .idle)
+        shell.observe(job: .command, processor: .init(group: 300, seconds: 5.5), now: 63)
+        #expect(shell.activity(now: 63) == .working)
+    }
+
+    @Test("Many looks in one second do not make a server's little use look like work")
+    func quickLooks() {
+        var shell = ShellActivity()
+        shell.observe(job: .command, processor: .init(group: 7, seconds: 0), now: 0)
+        var now = 0.0
+        var used = 0.0
+        for look in 1...600 {
+            now += 0.05
+            // one short spike a second: 40 ms of work, 4 % of a core — but 80 % of the 50 ms between two looks
+            if look % 20 == 0 { used += 0.04 }
+            shell.observe(job: .command, processor: .init(group: 7, seconds: used), now: now)
+        }
+        #expect(shell.activity(now: now) == .idle)
     }
 
     @Test("A command that is over in a blink leaves nothing behind")

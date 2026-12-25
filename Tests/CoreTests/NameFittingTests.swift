@@ -70,6 +70,14 @@ struct GridSelectionTests {
         #expect(GridSelection.move(99, .left, count: 10, columns: 4) == 8, "an index out of range is clamped first")
     }
 
+    @Test func anArrowKeyWithNothingSelectedStartsAtAnEndOfTheGrid() {
+        #expect(GridSelection.start(.down, count: 10) == 0)
+        #expect(GridSelection.start(.right, count: 10) == 0)
+        #expect(GridSelection.start(.up, count: 10) == 9)
+        #expect(GridSelection.start(.left, count: 10) == 9)
+        #expect(GridSelection.start(.down, count: 0) == nil)
+    }
+
     @Test func aRangeRunsFromTheAnchorToTheFocusEitherWay() {
         #expect(GridSelection.range(from: 2, to: 5) == 2...5)
         #expect(GridSelection.range(from: 5, to: 2) == 2...5)
