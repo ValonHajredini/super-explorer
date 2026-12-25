@@ -825,7 +825,11 @@ Both listen to `FileJournal.didRecord` (`FileJournal.observe { entry in … }`, 
   memory out of step with the history — `BrowserState.followMoves` / `followTrashed`; a pane whose folder is trashed goes to the nearest surviving parent and a search it had open there ends; a
   searched folder that is renamed keeps its search), the **per-folder view memory** (V1, `FolderViewStore.followMoves`) and the **per-folder sort and columns** (L1,
   `ListSettingsStore.followMoves` → `ListViewSettings.followMoves`, Core), **folder groups** (G1, `GroupsStore.followMoves` / `forget(trashed:)`) and the **launcher sets** (LB1,
-  `LauncherStore.followMoves`), the **Drop Stack** (DS1, registered in `DropStackFeature`: `DropStackStore.followJournalMoves` / `followTrashed`) and **tag edits in the undo history** (T1, `TagUndo` — tags register their own steps on `FileUndo.shared.manager`, see "Tags"). Favorites find their folder by bookmark (SB1) and need nothing.
+  `LauncherStore.followMoves`), the folder new windows open in (K2, `AppPreferences.follow`), the **saved terminal setups** (TM5, `TerminalSetups.followMoves`; X28 — they opened the nearest folder
+  that was left), the palette's recents, the **Drop Stack** (DS1, registered in `DropStackFeature`: `DropStackStore.followJournalMoves` / `followTrashed`) and **tag edits in the undo history** (T1, `TagUndo` — tags register their own steps on `FileUndo.shared.manager`, see "Tags"). Favorites find their folder by bookmark (SB1) and need nothing.
+  **A folder that somebody else renames** (a terminal, Finder) while a pane shows it, or something in it, is announced to the same stores (R1: `FollowMoves.shared.announce(moves:, except: "panes")`),
+  so a store may hear of one move twice (two windows notice it) and must not mind. Nobody hears of a rename outside while no pane is in the folder: only what keeps a bookmark (Favorites, groups,
+  Super Drop's receive folder) finds it then.
 - **Driver seams**: `features.undo` (`canUndo`, `canRedo`, `undoTitle`, `redoTitle`, `busy`, `levels`, `recorded` / `captured` = operations registered / with their identities and stamps taken — the capture runs off the main thread right after the operation, so a test that changes an item behind the app's back waits for `captured`, never sleeps —, `told` = every sentence said, `log`), `features.followMoves.followers`. The commands
   `edit.undo` / `edit.redo` run the same code as ⌘Z / ⇧⌘Z. Under e2e the Trash is `SE_TRASH_DIR`; Finder is never asked.
 - **Extract is covered (P4)**: `JournalOp.extract`, a *creating* op like a duplicate — `[JournalItem(from: archive, to: extracted folder)]`, undo sends the folder to the Trash
@@ -2274,9 +2278,11 @@ Ported from Hap's E14.5 / Q2.4 (logic and wording, not code). All the rules are 
   delete is `model.followTrashed([goneFolder])` (every pane inside the dead tree goes to the folder above it, and the dead places leave the
   histories, so Back never returns into one), a lost disk is `navigate(…, replace: true)` home. A glass-capsule notice says "“X” was moved or deleted" /
   "Followed “X” to “Y”" (5 s, VoiceOver announcement; `glassEffect`; ONE line, a long name loses its middle; centred in the overlay's SAFE AREA — the file area the sidebar and the preview pane leave — not in the window); a delete names the folder that went (`VanishedFolder.goneFolder`: the first one below the
-  survivor — a pane deep inside a deleted tree says the tree's name), a rename the pane's own folder. In a split tab a pane deep inside a folder
-  that another pane shows follows THAT folder's rename too (the identities of all the window's panes are asked about the folder that went),
-  whichever pane's settle ends first. A folder that is back by the end of the settle (an atomic save, `git checkout`, an
+  survivor — a pane deep inside a deleted tree says the tree's name), a rename the folder that got another name. **That may be any folder above the pane's**: the
+  identities of all of them are remembered (`VanishedFolder.identities(of:)`, up to the root of the disk but without it — every disk's root has the same inode), so a tab in
+  `app/src` stays there when `app` is renamed in a terminal (X28; it was thrown out to the folder above `app`, its history with it), and **everything else that is remembered by path goes
+  along** — the folder's view, its order, its "Open here" apps, setups saved in it, the folder new windows open in (`FollowMoves.announce`, above): only the panes did, and a folder that
+  was renamed in the app and got its old name back in a terminal had lost all of it. A folder that is back by the end of the settle (an atomic save, `git checkout`, an
   undo) stays: its listing is read afresh, at most once per 10 s per folder (a second time inside those 10 s is looked at again when they are over, never dropped). Not-gone errors (EPERM…) never move the pane. The column view
   never moves a pane away from a vanished folder itself: its `leaveVanishedFolder` (V2) only makes the pane's listing look again. Test state `features.vanished` = `{steps, settling, identified, identityReads, heldForMoves, notices, noticeOnScreen}` (a folder that came back is another folder: its identity is read again, so a later rename of it is still followed).
 - e2e: `Tests/E2ETests/R1_AtHomeTests.swift` (every case above, plus pictures `docs/screenshots/R1-*.png`, light and dark). `chmod 000` is the real EACCES

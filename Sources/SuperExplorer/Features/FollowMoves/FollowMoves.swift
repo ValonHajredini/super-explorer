@@ -16,6 +16,7 @@ import SuperExplorerCore
 /// (`BrowserModel.followMoves`; a pane inside a trashed folder goes to its parent and ends a search it had open there,
 /// `BrowserModel.followTrashed`), the view remembered per folder (`FolderViewStore.followMoves`), the sort and columns remembered
 /// per folder (`ListSettingsStore.followMoves`), folder groups (`GroupsStore`) and the launcher sets (`LauncherStore`).
+/// A folder that was renamed by somebody else while a pane showed it, or something in it, is announced the same way (R1, `Features/Vanished`).
 @MainActor
 final class FollowMoves {
     static let shared = FollowMoves()
@@ -41,11 +42,12 @@ final class FollowMoves {
     /// The ids registered, in order (the test driver reports them).
     var registeredIDs: [String] { (moveHandlers.map(\.id) + trashHandlers.map(\.id)).reduce(into: []) { if !$0.contains($1) { $0.append($1) } } }
 
-    /// Tell every store that `moves` happened. `FollowMovesFeature` does it for the journal; a story that moves items some other way
-    /// (it should record in the journal instead) can call it.
-    func announce(moves: [PathMove]) {
+    /// Tell every store that `moves` happened. `FollowMovesFeature` does it for the journal, and R1 for a folder that somebody else renamed
+    /// (`except`: the panes, which each window moves by itself, with a word about it). A story that moves items some other way should record
+    /// in the journal instead. Stores must not mind hearing of the same move twice: two windows may each notice it.
+    func announce(moves: [PathMove], except: String? = nil) {
         guard !moves.isEmpty else { return }
-        for handler in moveHandlers { handler.run(moves) }
+        for handler in moveHandlers where handler.id != except { handler.run(moves) }
     }
 
     func announce(trashed: [URL]) {

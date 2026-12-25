@@ -582,6 +582,8 @@ much memory" (39.5 GB, after some days with thirteen tabs).*
   window gets wider, the user scrolls away — the field goes on with every letter (the icon view gave the name to another file).
 - A copy, an archive or a new name that is done only after the user has picked another file leaves that file selected; it used to jump to what had just arrived.
 - A folder that gets another name — in the app, from outside, while the user is in another folder — or is away for a moment shows the same file selected, in sight.
+- When a project's folder is renamed in a terminal, the tabs inside it stay where they are (they were thrown out to the folder above it), and its "Open here" apps, its view and order, its saved
+  terminal setups and "new windows open in" go with it, as after a rename in the app.
 - Going into a folder and back, opening a tab, and stepping through files with the preview open cost the app less, and leave next to nothing behind.
 - A tab behind another one costs next to nothing: the terminal in it is not painted all the time and its folder is not measured again and again.
   The moment it comes forward it shows what happened meanwhile.
@@ -589,7 +591,7 @@ much memory" (39.5 GB, after some days with thirteen tabs).*
   picture and size, not all of them each time (half the processor), and the picture no longer goes away until there is a new one.
 - Moving, renaming, trashing or undoing thousands of files does not freeze the app (after a move of 1,000 files it stood still for ten seconds), nor does scrolling through a folder of
   more than 20,000 files (from there on every step took seconds). In every tab, not only the last eight, a colour given to a file in Finder shows by itself.
-- Lane: Core `LauncherFits`, `MeasuredFolders`, `Observing/`, `PanePress`, `GridScroll`, `TagCache`, `FollowMoves/`, `Terminal/TerminalActivity`; `Features/Launcher`, `Features/SplitView`, `Features/Search`
+- Lane: Core `LauncherFits`, `MeasuredFolders`, `Observing/`, `PanePress`, `GridScroll`, `TagCache`, `FollowMoves/`, `VanishedFolder`, `Terminal/TerminalActivity`; `Features/Launcher`, `Features/SplitView`, `Features/Search`
   (`ToolbarSearchField`), `Features/Volumes`, `Features/StatusBar`, `Features/Preview`, `Features/Terminal` (Core `Terminal/ScreenDrawing`),
   `Features/FolderSize`, `Features/FileOps` (`Arrivals`, `InlineRename`), `Shell/ShownWindow`.
 

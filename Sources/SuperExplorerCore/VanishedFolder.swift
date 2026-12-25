@@ -48,6 +48,24 @@ public enum VanishedFolder {
         return ancestor.appendingPathComponent(next, isDirectory: false).fileNormalized
     }
 
+    /// Who the folder at `path` is, and each folder above it, by path: any of them may be the one that gets another name (X28 — with only its own, a
+    /// pane in `app/src` was thrown out to the folder above `app`, and its history with it). The way up ends below the root of a disk: every
+    /// disk's root has the same inode, and the next disk may get the device number of the one before. Blocking file system work: off the main thread.
+    public static func identities(
+        of path: URL, identity: (String) -> FileIdentity? = { FileIdentity.of(at: URL(fileURLWithPath: $0, isDirectory: true)) }
+    ) -> [String: FileIdentity] {
+        var known: [(path: String, identity: FileIdentity)] = []
+        for folder in PathRebase.upwards(from: path.fileNormalized.path) {
+            guard let next = identity(String(folder)) else { break }
+            if let below = known.last, below.identity.device != next.device {
+                if known.count > 1 { known.removeLast() }  // (the pane's own folder may be a disk)
+                break
+            }
+            known.append((String(folder), next))
+        }
+        return Dictionary(uniqueKeysWithValues: known.map { ($0.path, $0.identity) })
+    }
+
     /// Where did the folder that disappeared from `path` go? `identity` = who it was while it was there (`FileIdentity.of(at:)`);
     /// without it a rename cannot be told from a delete. Blocking file system work: off the main thread.
     ///

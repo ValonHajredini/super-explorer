@@ -149,6 +149,19 @@ struct PaneFollowTests {
         _ = id
     }
 
+    /// X28
+    @Test("a terminal that was split: the folders of all its shells follow")
+    func everyShellFollows() throws {
+        var terminal = PaneState.terminal(in: PathUtil.url("/p/app"), partner: nil)
+        let made = terminal.splitShell(terminal.primaryShell, along: .columns)
+        let second = try #require(made)
+        terminal.setShellFolder(second, PathUtil.url("/p/app/web"))
+        var state = BrowserState(tab: TabState(panes: [terminal]))
+        let changed = state.followMoves([PathMove(from: PathUtil.url("/p/app"), to: PathUtil.url("/p/site"))])
+        let now = state.activePane
+        #expect(changed == [terminal.id] && now.path == PathUtil.url("/p/site") && now.folder(ofShell: second) == PathUtil.url("/p/site/web"))
+    }
+
     @Test func everyTabsPaneFollows() {
         var (s, first) = state(at: "/w/Proj")
         s.openTab(at: PathUtil.url("/w/Proj/docs"))

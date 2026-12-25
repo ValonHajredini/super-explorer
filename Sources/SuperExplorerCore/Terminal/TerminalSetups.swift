@@ -141,6 +141,30 @@ public struct TerminalSetups: Codable, Equatable, Sendable {
         items.remove(at: at)
         return true
     }
+
+    /// Folders got another name or place: the setups open where they are now (X28; they opened the nearest folder that was left). `true` when
+    /// one of them is concerned.
+    @discardableResult
+    public mutating func followMoves(_ moves: [PathMove]) -> Bool {
+        let table = PathMoveTable(moves)
+        guard !table.isEmpty else { return false }
+        let before = items
+        for item in items.indices {
+            for pane in items[item].tab.panes.indices { items[item].tab.panes[pane].followMoves(table) }
+        }
+        return items != before
+    }
+}
+
+extension SessionPane {
+    fileprivate mutating func followMoves(_ moves: PathMoveTable) {
+        func follow(_ path: String) -> String { moves.destination(of: path) ?? path }
+        path = follow(path)
+        history = history.map(follow)
+        selection = selection.map(follow)
+        anchor = anchor.map(follow)
+        if let split = terminalSplit { terminalSplit?.folders = split.folders.mapValues(follow) }
+    }
 }
 
 // MARK: the tab ↔ a setup

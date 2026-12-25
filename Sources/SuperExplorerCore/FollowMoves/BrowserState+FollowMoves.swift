@@ -23,6 +23,8 @@ extension PaneState {
         history = history.map(follow)
         selection = selection.map(follow)
         anchor = anchor.map(follow)
+        // (a terminal's own shell is where the pane is; the ones it was split into are where they are)
+        if let split = terminalSplit { terminalSplit?.folders = split.folders.mapValues { follow(PathUtil.url($0)).path } }
         return changed
     }
 
