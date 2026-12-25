@@ -97,6 +97,102 @@ struct InSightTests {
         }
     }
 
+    /// The view is made anew each time, and filled before it has a size: the icon view then stood at the top. The gallery that came back
+    /// after a search sometimes found the hits still listed and nothing selected, and selected the first hit.
+    @Test("the other views, a search, a folder with another view — and back: the file is still selected, and in sight", arguments: ["Icons", "List", "Columns", "Gallery"])
+    func aDetour(view: String) async throws {
+        let fx = try Self.makeFixture()
+        defer { fx.delete() }
+        try await SuperExplorerApp.withApp(startPath: fx.path) { app in
+            if view != "List" { try await app.chooseView(view) }
+            try await app.waitUntil("the files are listed in \(view)") { $0.pane.visibleNames.count >= 150 }
+            try await Task.sleep(for: .milliseconds(500))
+            let file = "many-075.txt"
+            try await app.type("many-075")
+            try await Self.expectInSight(app, fx, file, "\(view), typed")
+            for other in ["Icons", "List", "Columns", "Gallery"] where other != view {
+                try await app.chooseView(other)
+                try await Self.expectInSight(app, fx, file, "\(view) → \(other)")
+                try await app.chooseView(view)
+                try await Self.expectInSight(app, fx, file, "\(view) → \(other) → \(view)")
+            }
+            for round in 1...6 {
+                try await app.key("cmd+f")
+                try await app.type("many-04")
+                try await app.waitUntil("the hits show") { $0.feature("search")["count"].int == 10 }
+                try await app.key("escape")
+                try await app.waitUntil("the search is over") { $0.feature("search")["active"].bool == false && $0.pane.visibleNames.count >= 150 }
+                try await Self.expectInSight(app, fx, file, "\(view), search \(round) and Esc")
+            }
+            // Back into the folder from one that has another view
+            let top = try await Self.firstShown(app, fx)
+            try await app.key("shift+cmd+h")
+            try await app.waitUntil("at home") { $0.pane.path != fx.path }
+            try await app.chooseView(view == "List" ? "Icons" : "List")
+            try await app.key("cmd+[")
+            try await app.waitUntil("back") { $0.pane.path == fx.path && $0.pane.visibleNames.count >= 150 }
+            try await Self.expectInSight(app, fx, file, "\(view), Back")
+            #expect(try await Self.firstShown(app, fx) == top, "\(view): Back brings the files back where they were")
+        }
+    }
+
+    /// The first file whose row or tile shows whole, and where.
+    private static func firstShown(_ app: SuperExplorerApp, _ fx: Fixture) async throws -> String {
+        let area = try await ClickMapTests.visibleArea(app, 1)
+        let shown = try await app.elements().filter {
+            $0.identifier.hasPrefix("entry:\(fx.path)/") && $0.frame.width > 0 && $0.frame.minY >= area.minY + 30 && $0.frame.minX < area.maxX
+        }
+        let first = shown.min { ($0.frame.minY, $0.frame.minX) < ($1.frame.minY, $1.frame.minX) }
+        return first.map { "\($0.identifier) at \(Int($0.frame.minY))" } ?? "nothing"
+    }
+
+    /// Fewer columns put every tile on another row, and the selected one was gone from what the user sees.
+    @Test("the icons flow into other rows — a second pane, a narrow window, no sidebar, bigger icons — and the selected file stays in sight")
+    func theTilesFlow() async throws {
+        let fx = try Self.makeFixture()
+        defer { fx.delete() }
+        try await SuperExplorerApp.withApp(startPath: fx.path) { app in
+            try await app.chooseView("Icons")
+            try await app.waitUntil("the tiles are there") { ($0.feature("icon-view")["entries"].int ?? 0) >= 150 }
+            try await Task.sleep(for: .milliseconds(500))
+            let frame = try #require(try await app.state().windows.first?.frame)
+            for (typed, file) in [("many-120", "many-120.txt"), ("many-020", "many-020.txt")] {
+                try await app.type(typed)
+                try await Self.expectInSight(app, fx, file, "typed")
+                func after(_ what: String) async throws {
+                    try await Task.sleep(for: .milliseconds(400))  // (the sidebar slides, the preview comes and goes)
+                    try await Self.expectInSight(app, fx, file, "\(file), \(what)")
+                }
+                try await app.key("ctrl+cmd+2")
+                try await after("beside another pane")
+                try await app.key("ctrl+cmd+1")
+                try await after("alone again")
+                try await app.key("shift+cmd+p")
+                try await after("⇧⌘P")
+                try await app.key("shift+cmd+p")
+                try await after("⇧⌘P again")
+                _ = try await app.setFrame(CGRect(x: frame.minX, y: frame.minY, width: 800, height: frame.height))
+                try await after("in a narrow window")
+                _ = try await app.setFrame(frame)
+                try await after("in a wide one")
+                for line in ["Hide Sidebar", "Show Sidebar"] {
+                    try await app.menu(["View", line])
+                    try await after(line)
+                }
+                for command in ["icon-view.icons-bigger", "icon-view.icons-smaller"] {
+                    try await app.command(command.replacingOccurrences(of: "icon-view.", with: "view."))
+                    try await after(command)
+                }
+            }
+            // whoever scrolled away from the selected file stays where they are
+            #expect(try await app.command("icon-view.scroll-to-end"))
+            try await app.key("ctrl+cmd+2")
+            try await Task.sleep(for: .milliseconds(600))
+            let shown = try await app.elements().contains { $0.identifier == "entry:\(fx.path("many-020.txt"))" && $0.frame.width > 0 && $0.selected == true }
+            #expect(!shown, "the grid went back to a file the user had scrolled away from")
+        }
+    }
+
     @Test("⇧↓ in the icon view goes on past the bottom edge, and Return edits a name that was out of sight")
     func keysGoOn() async throws {
         let fx = try Self.makeFixture()

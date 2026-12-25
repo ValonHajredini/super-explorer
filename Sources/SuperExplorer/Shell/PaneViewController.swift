@@ -50,6 +50,7 @@ final class PaneViewController: NSViewController {
             return
         }
         guard key != contentKey else { return }
+        context.window.search.follow()  // the new view finds the entries and the selection it is to show, not those of a search that just ended
         if let old = contentController {
             stack.removeArrangedSubview(old.view)
             old.view.removeFromSuperview()

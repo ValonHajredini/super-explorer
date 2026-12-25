@@ -39,7 +39,7 @@ final class SearchStore {
 
     init(context: WindowContext) {
         self.context = context
-        loop = ObservationLoop { [weak self] in self?.reconcile() }
+        loop = ObservationLoop { [weak self] in self?.follow() }
         journalObserver = NotificationCenter.default.addObserver(forName: FileJournal.didRecord, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.fileOperationHappened() }
         }
@@ -84,8 +84,10 @@ final class SearchStore {
 
     // MARK: following the model
 
-    /// Runs inside the observation loop: sessions follow the panes' `search`. Cheap when nothing relevant changed.
-    private func reconcile() {
+    /// Runs inside the observation loop: sessions follow the panes' `search`. Cheap when nothing relevant changed. A pane that is about to
+    /// make another view calls it first (`PaneViewController`): two loops run in no fixed order, and the gallery that came back after a search
+    /// found the hits still standing there and nothing selected — so it selected the first hit (X28).
+    func follow() {
         let panes = context.model.state.tabs.flatMap(\.panes)
         let searching = Dictionary(uniqueKeysWithValues: panes.compactMap { $0.search == nil ? nil : ($0.id, $0) })
 

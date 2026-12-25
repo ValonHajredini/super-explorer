@@ -53,6 +53,19 @@ final class IconViewController: NSViewController, NSCollectionViewDataSource, NS
     private var sort = SortSpec.default
     /// Back / Forward bring a folder back where it was left (N1); every other folder starts at the top.
     private var restoration = ScrollRestoration()
+    /// That first scroll, while the grid has no room: a view made anew (another view was chosen, a search ended) is filled before it is laid out.
+    private var waitingScroll: ScrollRestoration.Pending?
+    /// How the tiles flow. Other columns (a terminal opens beside the pane, the preview, the window) or another icon size put every tile elsewhere.
+    private struct Flow: Equatable {
+        var columns: Int
+        var cellHeight: CGFloat
+    }
+    private var flowSeen: Flow?
+    /// The first selected tile, and could the user see it when they last scrolled or selected (with the tiles flowing like `flowSeen`)?
+    private var firstSelected: Int?
+    private var selectionIsInSight = false
+    /// The tiles have just flowed, and the grid looks once more where it stands when the layout is over.
+    private var looksAgain = false
 
     var focusTarget: NSView { collectionView }
 
@@ -225,7 +238,13 @@ final class IconViewController: NSViewController, NSCollectionViewDataSource, NS
             if !restoration.isPending { bringIntoSight(first.item) }
         }
         lastModelSelection = selection
-        if let step = restoration.settle(rowsAreIn: loadState != .loading || !newEntries.isEmpty) { applyScroll(step) }
+        firstSelected = first?.item
+        if let step = restoration.settle(rowsAreIn: loadState != .loading || !newEntries.isEmpty) {
+            waitingScroll = nil
+            if currentFlow == nil { waitingScroll = step } else { applyScroll(step) }
+        }
+        tilesMayHaveFlowed()  // the icon size
+        lookWhatIsInSight()
 
         switch loadState {
         case .failed(let text, _):
@@ -248,7 +267,8 @@ final class IconViewController: NSViewController, NSCollectionViewDataSource, NS
     /// keeps it with the history entry as the pane leaves the folder). An anchor, not a bare offset: the folder may have gained
     /// or lost items, or tiles a different size, by the time Back brings it again.
     func saveScrollState() -> ScrollState? {
-        guard !entries.isEmpty else { return nil }
+        if case .state(let saved) = waitingScroll { return saved }  // never got to where it was left
+        guard !entries.isEmpty, currentFlow != nil else { return nil }
         let clip = scrollView.contentView
         let top = visibleTop
         let seen = NSRect(x: 0, y: top, width: collectionView.bounds.width, height: max(1, clip.bounds.height - scrollView.contentInsets.top))
@@ -302,6 +322,54 @@ final class IconViewController: NSViewController, NSCollectionViewDataSource, NS
         collectionView.layoutSubtreeIfNeeded()  // the tile is there when this returns: its name may be about to be edited
     }
 
+    // MARK: the selected tile stays in sight
+
+    /// `nil` while the grid has no room for a tile: it is not laid out yet, or its insets are wider than the pane for a moment (X24).
+    private var currentFlow: Flow? {
+        let clip = scrollView.contentView.bounds, insets = scrollView.contentInsets
+        guard clip.width - insets.left - insets.right >= metrics.cellWidth, clip.height - insets.top - insets.bottom > 0 else { return nil }
+        let columns = metrics.columnCount(
+            forWidth: collectionView.bounds.width, spacing: flow.minimumInteritemSpacing, inset: flow.sectionInset.left)
+        return Flow(columns: columns, cellHeight: flow.itemSize.height)
+    }
+
+    /// The tiles have moved to other rows, and the one the user had selected and was looking at would be somewhere else: go along with it (X28).
+    /// The first time round, the scroll that waited for the grid to have its size.
+    private func tilesMayHaveFlowed() {
+        guard let now = currentFlow, now != flowSeen else { return }
+        flowSeen = now
+        guard waitingScroll != nil || selectionIsInSight else { return }
+        goAlong()
+        // Once more when the layout is over: the insets come in a second round of it, and with them the columns the grid keeps.
+        guard !looksAgain else { return }
+        looksAgain = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            looksAgain = false
+            goAlong()
+            waitingScroll = nil
+            lookWhatIsInSight()
+        }
+    }
+
+    private func goAlong() {
+        if let waitingScroll { applyScroll(waitingScroll) } else if let firstSelected { bringIntoSight(firstSelected) }
+    }
+
+    /// Called for every step of a scroll, so it asks for one tile only — and not while the tiles are on the move: then what was seen before counts.
+    private func lookWhatIsInSight() {
+        guard !looksAgain, let flowSeen, flowSeen == currentFlow else { return }
+        guard let firstSelected, firstSelected < entries.count,
+            let tile = flow.layoutAttributesForItem(at: IndexPath(item: firstSelected, section: 0))?.frame
+        else {
+            selectionIsInSight = false
+            return
+        }
+        // while the pane is put into another place of the split, the layout answers with empty frames
+        guard tile.height > 0 else { return }
+        selectionIsInSight = tile.midY > visibleTop && tile.midY < scrollView.contentView.bounds.maxY - scrollView.contentInsets.bottom
+    }
+
     // MARK: the grid never sits sideways
 
     /// The grid scrolls up and down only: its left edge belongs at the left edge of what the scroll view shows (`-contentInsets.left`:
@@ -325,7 +393,10 @@ final class IconViewController: NSViewController, NSCollectionViewDataSource, NS
         ] {
             axisObservers.add(
                 center.addObserver(forName: name, object: object, queue: .main) { [weak self] _ in
-                    MainActor.assumeIsolated { self?.axisMayHaveMoved() }
+                    MainActor.assumeIsolated {
+                        self?.axisMayHaveMoved()
+                        self?.lookWhatIsInSight()
+                    }
                 })
         }
         insetsObservation = scrollView.observe(\.contentInsets) { [weak self] _, _ in
@@ -336,6 +407,7 @@ final class IconViewController: NSViewController, NSCollectionViewDataSource, NS
     override func viewDidLayout() {
         super.viewDidLayout()
         axisMayHaveMoved()
+        tilesMayHaveFlowed()
     }
 
     /// `nil` while the insets leave the grid no room at all (the impossible moment itself: nothing to put right yet).

@@ -572,6 +572,8 @@ much memory" (39.5 GB, after some days with thirteen tabs).*
 - With nothing selected in the icon view, an arrow key selects the first item (↑ / ←: the last).
 - What gets selected can be seen: in the icon view, too, the files scroll to a name that is typed, a new folder, a pasted or renamed file and the
   folder ⌘↑ comes from (they were selected out of sight, and a new folder's name could not be typed).
+- After a look through another view, a search, or a folder with another view the same file is selected and in sight again (the icon view stood at the top; the
+  gallery sometimes had the first hit of the search selected instead). It also stays in sight when a terminal opens beside the icons or the window gets narrower.
 - A file that was renamed in the list stays highlighted, and the arrow keys go on from it (they went to the top of the list).
 - A name that is refused because it is taken comes back with what was typed, also when the user had kept it by a click into the terminal.
 - Going into a folder and back, opening a tab, and stepping through files with the preview open cost the app less, and leave next to nothing behind.

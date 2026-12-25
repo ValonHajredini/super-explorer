@@ -1181,6 +1181,11 @@ grey while the window is inactive).
   does nothing at all** (measured; `.bottom` and `.centeredVertically` do scroll), so all of those were selected out of sight and a new folder's name did not even open.
   Only what was not selected before scrolls the grid: a ⇧-click never does (its tile is under the pointer), nor does a file of the selection that went away
   while the user had scrolled on. `X28_InSightTests` asks the same of all four views.
+- **…and stays there when the tiles flow into other rows (X28)**: a terminal opens beside the pane, the preview, a narrower window, another icon size. `tilesMayHaveFlowed()`
+  goes along with the first selected tile if the user could see it (`selectionIsInSight`: looked at on every step of a scroll, one tile, so it costs nothing); who had scrolled
+  away from it stays where they are. A grid that is made anew (the pane showed another view, a search ended) is filled in `viewDidLoad`, before it has a size: its first scroll —
+  to the selected file, or to where Back left the folder — waits for one (`waitingScroll`). Two traps, both measured: the insets come in a SECOND round of the same layout pass and
+  change the columns once more (so it looks again a turn later), and while a pane is put into another place of the split the flow layout answers with EMPTY frames, which are no answer.
   ⌘O / ⌘↓ / double-click open through `file.open`, as in the list (Return renames since F1).
 - **Icon size:** the slider at the right of the status bar (a `statusItems` contribution, `status.icon-size`, only while the active pane shows icons;
   32–256 pt, default 64 like Finder) + View ▸ Make Icons Bigger / Smaller (±16). One value for the whole app, remembered in settings namespace
@@ -1552,6 +1557,9 @@ results instead of its folder; Esc, an emptied field, Back or navigating away br
 - **Keyboard:** ⌫ over the last letter ends the search but keeps the keyboard in the field, so typing goes on there: the list that comes back asks before it takes
   the keyboard (`PaneContext.giveKeyboard(to:)` → `SearchFieldBinder.keepsKeyboard()`), and gets it when the user has left the field by then. (The field used to fetch it
   back for 0.2 s, also from who had just pressed Esc or clicked into the files: X28.)
+- **The end of a search is over before a new view looks (X28):** `PaneViewController` calls `SearchStore.follow()` before it makes a pane's view. Observation loops run in no fixed
+  order, and a gallery that was made first found the hits still listed and nothing selected — so it selected the first hit, one time in three. Anything that hangs a state of
+  its own on `PaneEntries.setOverride` has the same duty.
 - **Narrow windows:** nothing in the results view may widen the window: the scope bar lets go of the folder count, the "Search in" label, S2's accessories and the
   skip switch (stack visibility priorities 100–400, below the window's 500), the folder's name in the first segment is shortened in the middle, the count lines
   truncate. The magnifier menu also holds the skip switch (`search.skip-heavy`), so it is a visible choice before anything is typed.
