@@ -110,6 +110,8 @@ struct TypedNameTests {
                 try FileManager.default.moveItem(atPath: "\(folder)/\(new)", toPath: "\(folder)/\(old)")
                 if state.feature("tags")["pane"]["tag"].string == "Red" { try await app.key("escape") }
                 if state.pane.path != folder {
+                    // (the columns start over in the folder: else they go on from its parent, which keeps the keyboard, as in Finder)
+                    if view == "Columns" { try await app.chooseView("List") }
                     try await app.key("shift+cmd+g")
                     try await app.type(folder)
                     try await app.key("return")
@@ -189,13 +191,16 @@ struct TypedNameTests {
             try await Self.rename(app, folder, "file-002.txt", typing: "scro")
             #expect(try await app.command(end))
             try await Task.sleep(for: .milliseconds(400))
-            #expect(Self.typed(try await app.state(light: true)) == "scro.txt", "\(view): the field is still open")
+            let away = try await app.state(light: true)
+            #expect(Self.typed(away) == "scro.txt", "\(view): the field is still open")
             try await app.type("lled")
             if view == "Icons" {
+                #expect(away.feature("fileops")["rename"]["inSight"].bool == false, "the file is out of sight")
                 #expect(try await app.command("icon-view.scroll-to-start"))
-                let field = try await app.waitForElement("the field is back in sight") { $0.identifier == "rename.field" && $0.frame.width > 0 && $0.frame.minY > 60 }
+                try await app.waitUntil("the field is back in sight") { $0.feature("fileops")["rename"]["inSight"].bool == true }
+                let field = ClickMapTests.rect(try await app.state(light: true).feature("fileops")["rename"]["frame"])
                 let tile = try #require(try await app.elements().first { $0.identifier == "entry:\(folder)/file-002.txt" }, "its file is on screen").frame
-                #expect(tile.insetBy(dx: -8, dy: -8).contains(field.frame), "the field \(field.frame) is at its file \(tile)")
+                #expect(tile.insetBy(dx: -8, dy: -8).contains(field), "the field \(field) is at its file \(tile)")
             }
             try await app.key("return")
             try await Self.expectKept(app, folder, "file-002.txt", "scrolled.txt", "\(view), scrolled away")
@@ -269,14 +274,14 @@ struct TypedNameTests {
             try await app.key("cmd+v")
             try await app.waitUntil(timeout: 20, "\(view): the second copy is selected") { $0.pane.selectedNames == ["big 2.bin"] }
 
-            // a new name, Return, and the next file at once
-            try await Self.rename(app, folder, "file-005.txt", typing: "file-005b")
+            // a new name, Return, and the next file at once (one with a neighbour on its right: → does nothing at the end of a row of icons)
+            try await Self.rename(app, folder, "file-003.txt", typing: "file-003b")
             try await app.key("return")
             try await app.key(view == "List" || view == "Columns" ? "down" : "right")
-            try await app.waitUntil("\(view): the next file") { $0.pane.selectedNames == ["file-006.txt"] }
-            try await app.waitUntil("\(view): the new name is listed") { $0.pane.visibleNames.contains("file-005b.txt") }
+            try await app.waitUntil("\(view): the next file") { $0.pane.selectedNames == ["file-004.txt"] }
+            try await app.waitUntil("\(view): the new name is listed") { $0.pane.visibleNames.contains("file-003b.txt") }
             try await Task.sleep(for: .milliseconds(500))
-            #expect(try await app.state().pane.selectedNames == ["file-006.txt"], "\(view): the renamed file took the selection back")
+            #expect(try await app.state().pane.selectedNames == ["file-004.txt"], "\(view): the renamed file took the selection back")
         }
     }
 }

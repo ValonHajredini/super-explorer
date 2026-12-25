@@ -300,6 +300,8 @@ final class IconItem: NSCollectionViewItem {
     private var metrics = IconGridMetrics(iconSize: IconGridMetrics.defaultIconSize)
     private var scale: CGFloat = 2
     private var thumbnailTask: Task<Void, Never>?
+    /// A new picture is on its way because the file changed.
+    private var asksAgain = false
     private var countTask: Task<Void, Never>?
 
     var tile: IconItemView { view as! IconItemView }
@@ -336,6 +338,7 @@ final class IconItem: NSCollectionViewItem {
     func stopWork() {
         thumbnailTask?.cancel()
         thumbnailTask = nil
+        asksAgain = false
         countTask?.cancel()
         countTask = nil
     }
@@ -350,19 +353,33 @@ final class IconItem: NSCollectionViewItem {
         tile.metrics = metrics
         tile.setName(entry.name, path: entry.url.path)
         tile.setTagsOf(entry.url)
-        // under the name: a folder's item count (counted in the background), a file's size, a package's kind (its size needs a walk)
-        if entry.isDirectory {
-            tile.setInfo(nil)
-        } else if entry.isPackage {
-            tile.setInfo(entry.kind)
-        } else {
-            tile.setInfo(entry.size.map(Formatting.formatSize))
-        }
-        tile.setBadge(KindBadge.label(for: entry), tone: KindBadge.tone(forExtension: entry.ext))
+        if entry.isDirectory { tile.setInfo(nil) }
+        showFacts(of: entry)
         refreshCut()
         showImage()
         if entry.isDirectory { loadCount() }
         refreshSelection()
+    }
+
+    /// The file was written to: what its tile says and shows follows, in place (X28). The name is the same; it may be the one that is being
+    /// typed. The picture stays until there is a new one.
+    func refresh(with new: FileEntry) {
+        guard let old = entry, old.url == new.url else { return }
+        guard old.isDirectory == new.isDirectory, old.isPackage == new.isPackage else { return configure(with: new, metrics: metrics, scale: scale) }
+        entry = new
+        showFacts(of: new)
+        showImage(again: true)
+        if new.isDirectory { loadCount() }
+    }
+
+    /// Under the name: a file's size, a package's kind (its size needs a walk); a folder's item count is counted in the background (`loadCount`).
+    private func showFacts(of entry: FileEntry) {
+        if entry.isPackage {
+            tile.setInfo(entry.kind)
+        } else if !entry.isDirectory {
+            tile.setInfo(entry.size.map(Formatting.formatSize))
+        }
+        tile.setBadge(KindBadge.label(for: entry), tone: KindBadge.tone(forExtension: entry.ext))
     }
 
     /// The icon size changed (the slider): redraw at the new size, asking Quick Look only when no cached size will do.
@@ -373,10 +390,14 @@ final class IconItem: NSCollectionViewItem {
         showImage()
     }
 
-    private func showImage() {
+    /// `again`: the file changed under the picture. A log that grows all the time gets a new one now and then: half a second passes before each,
+    /// and the one that is on its way is not given up for the next.
+    private func showImage(again: Bool = false) {
         guard let entry else { return }
+        if again, asksAgain { return }  // it takes the file as it is then
         thumbnailTask?.cancel()
         thumbnailTask = nil
+        asksAgain = false
         let size = metrics.iconSize
         let service = ThumbnailService.shared
         guard ThumbnailPolicy.wantsThumbnail(entry), !service.isKnownWithout(entry, size: size) else {
@@ -386,14 +407,19 @@ final class IconItem: NSCollectionViewItem {
         if let hit = service.cached(for: entry, size: size) {
             show(hit.thumbnail, exact: hit.isExact)
             if hit.isExact { return }
-        } else {
+        } else if !again || thumbnail == nil {
             showPlainIcon(for: entry)
         }
         let scale = scale
+        asksAgain = again
         thumbnailTask = Task { [weak self] in
+            if again { try? await Task.sleep(for: .milliseconds(500)) }
+            guard !Task.isCancelled, let entry = self?.entry else { return }
             let made = await service.thumbnail(for: entry, size: size, scale: scale)
-            guard !Task.isCancelled, let self, self.entry?.url == entry.url, let made else { return }
-            self.show(made, exact: true)
+            guard !Task.isCancelled, let self, let now = self.entry, now.url == entry.url else { return }
+            asksAgain = false
+            if let made { show(made, exact: true) } else if again { showPlainIcon(for: now) }
+            if now != entry { showImage(again: true) }
         }
     }
 

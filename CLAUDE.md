@@ -509,7 +509,8 @@ failures as `NSAlert` sheets (`FileOpAlerts`: "You can’t paste “Alpha” her
 - **Trash**: `FileManager.trashItem(at:resultingItemURL:)` (the resulting URL goes in the journal), never the home folder, a volume or the startup disk; Finder's
   "move to trash" sound as an `AudioServices` system sound, which macOS itself silences when System Settings turns interface sounds off (`TrashSound` reads no preference). Under e2e `SE_TRASH_DIR` replaces the real Trash (`Trasher.folder`).
 - **Driver seams** (`features.fileops`, `features.clipboard` in `state`): `journal`, `alerts` (everything said), `alert` (the sheet that is up: title, detail, buttons — the
-  driver cannot click a sheet, so the commands `fileops.alert.button-1…3` press its buttons), `rename` (path, the field's text and selection), `contextMenu` (what the
+  driver cannot click a sheet, so the commands `fileops.alert.button-1…3` press its buttons), `rename` (path, the field's text and selection, its `frame` in the window and `inSight`: a tile of the
+  icon view is one accessibility element, so `elements` does not list the field in it; X28), `contextMenu` (what the
   right-click menu holds for the active pane — the real one is modal), `trashSounds`, `dimmed` (rows drawn faded), `cut`, `pasteboard`.
 - Context-menu groups used: `new` 10 (background only: New Folder / Text File / Markdown File), `file` 20 (Rename 2, Duplicate 4 — Finder's order, gaps for Get Info 1 / Compress 3),
   `clipboard` 30 (Copy, Cut, Paste Item), `trash` 6 (`ContextMenuGroup.trash`: Move to Trash sits in Finder's top block — C1). File menu groups: 5 new items, 10 open, 20 rename /
@@ -1233,6 +1234,12 @@ grey while the window is inactive).
   e2e-only commands: `icon-view.bench-scroll` (a scripted top-to-bottom scroll on the display link, falling back to a 60 Hz timer when the
   display is asleep, recording frame intervals into `bench`), `icon-view.scroll-to-end` / `icon-view.scroll-to-start`. Never ask the app for `state`
   *while* measuring — a state answer lists every name and costs the main thread real time.
+- **A file that is written to changes its own tile only (X28).** While the files and their order stay the same (`ListDiff.between(…, maxStretch: 0)`), the grid and the gallery's strip
+  call `refresh(with:)` on the tiles whose entry changed — the text under the name and the picture, which stays until there is a new one (asked for half a second later, so a log that grows all
+  the time asks twice a second at most) — and leave the rest, the selection and a name that is being typed in that very tile alone. `reloadData()` makes every tile anew: an agent at work beside the
+  icons took twice the processor. It is for files that come, go or change places, and for a tab nobody sees (`isShown`): that one is made when it comes forward. URL → row is `PaneEntries.index`
+  (for a big folder it comes from the background; never a dictionary of the view's own), and the header's counts are made when the entries change, not on every selection. Test state
+  `reloads` / `refreshes` (`QuietTests.oneFileIsWrittenTo`).
 - **The grid never sits sideways (X24).** While the window's chrome moves (a terminal opens as the preview pane slides away, a pane is taken out
   of one split and put into another) a pane can for a moment have safe-area insets WIDER than itself — the owner's log: a pane 766 pt wide with
   insets of 210 and 1,236. `NSCollectionView` then gives itself a frame thousands of points to the left and **stays there** when the insets are

@@ -242,4 +242,50 @@ struct QuietTests {
             try await TerminalPaneE2ETests.waitForPrompt(app, "app")
         }
     }
+
+    /// An agent at work beside the icons. All of them were made anew each time it wrote to a file, and the picture of that file went away until
+    /// there was a new one.
+    @Test("one file is written to again and again: its own tile follows, the others are left alone, and a name that is being typed goes on", arguments: ["Icons", "Gallery"])
+    func oneFileIsWrittenTo(view: String) async throws {
+        var tree: [String: Fixture.Node] = ["a log.txt": "start\n", "b picture.png": .data(makePNG(width: 320, height: 200))]
+        for i in 1...40 { tree["file-\(i).txt"] = .file("file \(i)\n") }
+        let fx = try Fixture.make(tree)
+        defer { fx.delete() }
+        try await SuperExplorerApp.withApp(startPath: fx.path) { app in
+            try await app.chooseView(view)
+            let feature = view == "Icons" ? "icon-view" : "gallery"
+            @Sendable func tile(_ state: AppState, _ name: String) -> JSONValue {
+                state.feature(feature)["tiles"].array.first { $0["name"].string == name } ?? .null
+            }
+            try await app.waitUntil(timeout: 10, "both have their picture") { state in
+                ["a log.txt", "b picture.png"].allSatisfy { tile(state, $0)["hasThumbnail"].bool == true }
+            }
+            // the name of the very file that is written to is being typed meanwhile
+            try await app.type("a log")
+            try await app.waitUntil("the log is selected") { $0.pane.selectedNames == ["a log.txt"] }
+            try await app.key("return")
+            try await app.waitUntil("its name is being edited") { !$0.feature("fileops")["rename"].isNull }
+            let reloads = try await app.state().feature(feature)["reloads"].int
+
+            let line = "one more line\n"
+            for (number, letter) in "journal".enumerated() {
+                try ("start\n" + String(repeating: line, count: number + 1)).write(toFile: fx.path("a log.txt"), atomically: false, encoding: .utf8)
+                try await app.type(String(letter))
+                try await Task.sleep(for: .milliseconds(250))
+                #expect(tile(try await app.state(), "a log.txt")["hasThumbnail"].bool == true, "\(view): its picture stays until there is a new one")
+            }
+            // …and a picture is replaced by one of another shape
+            try makePNG(width: 200, height: 320).write(to: URL(fileURLWithPath: fx.path("b picture.png")))
+            let size = "\(6 + 7 * line.utf8.count)"
+            try await app.waitUntil(timeout: 10, "\(view): the tiles have followed") { state in
+                if view == "Gallery" { return state.feature(feature)["caption"]["detail"].string?.contains(size) == true && (state.feature(feature)["refreshes"].int ?? 0) > 1 }
+                return tile(state, "a log.txt")["info"].string?.contains(size) == true && (tile(state, "b picture.png")["thumbnailAspect"].double ?? 9) < 1
+            }
+            let after = try await app.state()
+            #expect(after.feature(feature)["reloads"].int == reloads, "\(view): all the tiles were made anew")
+            #expect(after.feature("fileops")["rename"]["text"].string == "journal.txt", "\(view): the name goes on")
+            try await app.key("return")
+            try await app.waitUntil("\(view): the name is kept") { $0.pane.visibleNames.contains("journal.txt") && $0.pane.selectedNames == ["journal.txt"] }
+        }
+    }
 }

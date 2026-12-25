@@ -242,8 +242,13 @@ final class InlineRename: NSObject, NSTextFieldDelegate {
     static var testState: [String: Any]? {
         guard let session = current, !session.suspended, let editor = session.field.currentEditor() as? NSTextView else { return nil }
         let range = editor.selectedRange()
+        // where the field is in its window (origin top-left) and whether any of it is in sight: a tile of the icon view is ONE accessibility
+        // element, so the driver's `elements` does not list the field in it
+        let frame = session.field.convert(session.field.bounds, to: nil)
         return [
             "path": session.url.path, "text": editor.string, "selectionStart": range.location, "selectionLength": range.length,
+            "frame": ["x": frame.minX, "y": (session.field.window?.frame.height ?? 0) - frame.maxY, "width": frame.width, "height": frame.height],
+            "inSight": session.field.visibleRect.intersects(session.field.bounds),  // (`visibleRect` reaches past the bounds since macOS 14)
         ]
     }
 }

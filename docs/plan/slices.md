@@ -585,7 +585,8 @@ much memory" (39.5 GB, after some days with thirteen tabs).*
 - Going into a folder and back, opening a tab, and stepping through files with the preview open cost the app less, and leave next to nothing behind.
 - A tab behind another one costs next to nothing: the terminal in it is not painted all the time and its folder is not measured again and again.
   The moment it comes forward it shows what happened meanwhile.
-- An install, a build or a checkout that writes thousands of files below an open project does not make the window stutter.
+- An install, a build or a checkout that writes thousands of files below an open project does not make the window stutter. A program that writes to a file beside the icons changes that file's
+  picture and size, not all of them each time (half the processor), and the picture no longer goes away until there is a new one.
 - Moving, renaming, trashing or undoing thousands of files does not freeze the app (after a move of 1,000 files it stood still for ten seconds), nor does scrolling through a folder of
   more than 20,000 files (from there on every step took seconds). In every tab, not only the last eight, a colour given to a file in Finder shows by itself.
 - Lane: Core `LauncherFits`, `MeasuredFolders`, `Observing/`, `PanePress`, `GridScroll`, `TagCache`, `FollowMoves/`, `Terminal/TerminalActivity`; `Features/Launcher`, `Features/SplitView`, `Features/Search`

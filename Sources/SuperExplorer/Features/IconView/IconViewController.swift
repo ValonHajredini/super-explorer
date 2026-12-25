@@ -24,7 +24,11 @@ final class IconViewController: NSViewController, NSCollectionViewDataSource, NS
     private let flow = NSCollectionViewFlowLayout()
     private let message = NSTextField(labelWithString: "")
     private var entries: [FileEntry] = []
-    private var indexByURL: [URL: Int] = [:]
+    private var indexByURL = EntryIndex([])
+    private var counts = GridSummary.Counts([])
+    /// How often the tiles were made anew, and how many were shown anew in place (tests).
+    private var gridReloads = 0
+    private var tileRefreshes = 0
     private var applyingModel = false
     private var loop: ObservationLoop?
     private var metrics = IconViewPreferences.shared.metrics
@@ -206,12 +210,26 @@ final class IconViewController: NSViewController, NSCollectionViewDataSource, NS
         }
 
         var reloaded = false
-        let couldSee = selectionIsInSight && pane.path == appliedFolder && selection == lastModelSelection
-        if appliedFolder != pane.path { waitingScroll = nil }  // it was the folder's before
+        let sameFolder = pane.path == appliedFolder
+        let couldSee = selectionIsInSight && sameFolder && selection == lastModelSelection
+        if !sameFolder { waitingScroll = nil }  // it was the folder's before
         appliedFolder = pane.path
-        if newEntries != entries {
+        // The same files in the same order, and one was written to (an agent at work beside the icons): its own tile follows, in place. All of them
+        // used to be made anew each time (X28). In a tab nobody sees they are made when it comes forward.
+        let written = sameFolder && view.window?.isShown == true ? ListDiff.between(entries, newEntries, maxStretch: 0)?.changed : nil
+        if let written, !written.isEmpty {
             entries = newEntries
-            indexByURL = Dictionary(uniqueKeysWithValues: entries.enumerated().map { ($1.url, $0) })
+            counts = GridSummary.Counts(entries)
+            for index in written {
+                guard let item = collectionView.item(at: IndexPath(item: index, section: 0)) as? IconItem else { continue }  // out of sight
+                item.refresh(with: entries[index])
+                tileRefreshes += 1
+            }
+        } else if newEntries != entries {
+            entries = newEntries
+            indexByURL = paneEntries.index
+            counts = GridSummary.Counts(entries)
+            gridReloads += 1
             let renaming = InlineRename.suspend(in: collectionView)  // a rename in progress survives the reload (F1)
             collectionView.reloadData()
             if let renaming {
@@ -226,7 +244,7 @@ final class IconViewController: NSViewController, NSCollectionViewDataSource, NS
         switch loadState {
         case .failed: summary = nil
         case .loading where newEntries.isEmpty: summary = nil
-        default: summary = GridSummary.text(entries: entries, groups: IconViewSeams.groupCount?(pane) ?? 0)
+        default: summary = GridSummary.text(counts, groups: IconViewSeams.groupCount?(pane) ?? 0)
         }
         sectionTitle = entries.isEmpty ? nil : String(localized: "Folders and files")
         if let header { fill(header) }
@@ -725,7 +743,7 @@ final class IconViewController: NSViewController, NSCollectionViewDataSource, NS
             "scrollY": clip.bounds.origin.y, "insetTop": scrollView.contentInsets.top, "insetBottom": scrollView.contentInsets.bottom, "contentHeight": collectionView.frame.height, "viewportHeight": clip.bounds.height,
             "tiles": tiles, "countsPerformed": FolderItemCounts.shared.countsPerformed, "iconBakes": BakedIcons.shared.bakes + FolderIcons.shared.arrivals,  // X16: a real folder's icon is read by Quick Look now
             "summary": summary ?? "", "sortTitle": GridSort.title(for: sort), "sectionTitle": sectionTitle ?? "",
-            "headerShown": header?.window != nil,
+            "headerShown": header?.window != nil, "reloads": gridReloads, "refreshes": tileRefreshes,
             "bench": bench?.json ?? [:] as [String: Any],
         ]
     }
