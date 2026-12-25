@@ -56,10 +56,12 @@ final class FolderSizeDemandController: NSViewController {
     }
 
     private var windowObservers: [NSObjectProtocol] = []
+    private var showing: [NSKeyValueObservation] = []
 
     private func attach(to window: NSWindow?) {
         windowObservers.forEach(NotificationCenter.default.removeObserver)
         windowObservers = []
+        showing = window?.observeShown { [weak self] in self?.refreshSoon() } ?? []
         guard let window else { return }
         // a window that is minimised or brought back, a tab that comes forward: what it wants changes with it
         let center = NotificationCenter.default
@@ -101,11 +103,8 @@ final class FolderSizeDemandController: NSViewController {
         }
     }
 
-    /// The window is on screen (a locked screen or a window behind another still counts: it is not minimised and not closed).
-    private var isShowing: Bool {
-        guard let window = view.window else { return false }
-        return window.isVisible && !window.isMiniaturized
-    }
+    /// The tab shows (a locked screen or a window behind another still counts: it is not minimised, not closed and no tab in the background).
+    private var isShowing: Bool { view.window?.isShown == true }
 
     /// Withdraw everything this window wanted (it is closing, or it is not on screen).
     private func withdraw() {

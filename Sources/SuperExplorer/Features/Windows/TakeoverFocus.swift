@@ -1,4 +1,5 @@
 import AppKit
+import SuperExplorerCore
 
 /// X10b — the window that took Finder's place keeps the focus.
 ///
@@ -32,6 +33,9 @@ final class TakeoverFocus {
     private weak var target: NSWindow?
     private let deadline: Date
     private var observers: [(NotificationCenter, NSObjectProtocol)] = []
+    /// When this app last got to a click or a key press of the user's: a busy main thread handles it well after it was made.
+    private var lastHandled: TimeInterval?
+    private var monitor: Any?
 
     private init(window: NSWindow) {
         target = window
@@ -39,8 +43,12 @@ final class TakeoverFocus {
         // `queue: nil`: the block runs while the notification is posted, so `NSApp.currentEvent` is still the event that caused it
         let center = NotificationCenter.default
         observe(center, NSWindow.didResignKeyNotification, object: window) { [weak self] in
-            guard !Self.isUserChoice(NSApp.currentEvent) else { return self?.stop() ?? () }
-            self?.refocusSoon()
+            guard let self else { return }
+            isUserChoice(NSApp.currentEvent) ? stop() : refocusSoon()
+        }
+        monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown, .leftMouseUp, .keyDown]) { [weak self] event in
+            MainActor.assumeIsolated { self?.lastHandled = ProcessInfo.processInfo.systemUptime }
+            return event
         }
         observe(center, NSApplication.didBecomeActiveNotification, object: nil) { [weak self] in self?.refocusSoon() }
         observe(NSWorkspace.shared.notificationCenter, NSWorkspace.activeSpaceDidChangeNotification, object: nil) { [weak self] in
@@ -58,10 +66,11 @@ final class TakeoverFocus {
 
     /// A click or a key press: the user picked another window (or ⌘` cycled to it, or chose it in the Window menu: the action then runs
     /// on the mouse-up) — theirs to keep. `NSApp.currentEvent` stays the last event AppKit handled when a notification is posted from
-    /// outside the event loop (a Space switch), so an old click or key press does not count: it has to be a moment ago.
-    static func isUserChoice(_ event: NSEvent?, now: TimeInterval = ProcessInfo.processInfo.systemUptime) -> Bool {
-        guard let event, now - event.timestamp < 0.5 else { return false }
-        return [.leftMouseDown, .rightMouseDown, .otherMouseDown, .leftMouseUp, .rightMouseUp, .otherMouseUp, .keyDown].contains(event.type)
+    /// outside the event loop (a Space switch), so an old click or key press does not count: it has to be made, or got to, a moment ago.
+    private func isUserChoice(_ event: NSEvent?) -> Bool {
+        guard let event, [.leftMouseDown, .rightMouseDown, .otherMouseDown, .leftMouseUp, .rightMouseUp, .otherMouseUp, .keyDown].contains(event.type)
+        else { return false }
+        return FocusGuardRules.isUsersDoing(madeAt: event.timestamp, handledAt: lastHandled, now: ProcessInfo.processInfo.systemUptime)
     }
 
     /// Next turn of the run loop: AppKit finishes handing the key window over first.
@@ -82,6 +91,8 @@ final class TakeoverFocus {
     private func stop() {
         for (center, token) in observers { center.removeObserver(token) }
         observers = []
+        if let monitor { NSEvent.removeMonitor(monitor) }
+        monitor = nil
         if Self.current === self { Self.current = nil }
     }
 }

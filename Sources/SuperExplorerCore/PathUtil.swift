@@ -22,7 +22,7 @@ extension URL {
 
     /// The folder this one sits in (`/` stays `/`).
     public var parentFolder: URL {
-        isFilesystemRoot ? self : deletingLastPathComponent().fileNormalized
+        URL(fileURLWithPath: PathUtil.folder(of: PathUtil.normalize(path)), isDirectory: false)
     }
 }
 
@@ -31,6 +31,8 @@ public enum PathUtil {
     /// `standardizedFileURL` / `NSString.standardizingPath`: those strip a leading `/private` when the shorter path exists
     /// (`/private/tmp/x` → `/tmp/x`), so a path would no longer equal what FSEvents, the user or a test said.
     public static func normalize(_ path: String) -> String {
+        var path = path
+        if path.withUTF8(isNormal) { return path }
         var parts: [Substring] = []
         for part in path.split(separator: "/", omittingEmptySubsequences: true) {
             if part == "." { continue }
@@ -41,6 +43,27 @@ public enum PathUtil {
             parts.append(part)
         }
         return "/" + parts.joined(separator: "/")
+    }
+
+    /// Absolute, and no part of it is empty, `.` or `..`. Nearly every path the app asks about is so already, and it asks tens of thousands of
+    /// times when many files move: taking the path apart letter by letter cost thirty times this look (X28).
+    private static func isNormal(_ path: UnsafeBufferPointer<UInt8>) -> Bool {
+        let slash = UInt8(ascii: "/"), dot = UInt8(ascii: ".")
+        guard path.first == slash else { return false }
+        if path.count == 1 { return true }
+        var start = 1
+        for end in 1...path.count where end == path.count || path[end] == slash {
+            let length = end - start
+            if length == 0 || length <= 2 && path[start] == dot && path[end - 1] == dot { return false }
+            start = end + 1
+        }
+        return true
+    }
+
+    /// The folder a normalised path lies in (`/` lies in `/`).
+    public static func folder(of path: String) -> String {
+        guard let slash = path.utf8.lastIndex(of: UInt8(ascii: "/")), slash != path.startIndex else { return "/" }
+        return String(path[..<slash])
     }
 
     /// A file URL from a path string, normalised.

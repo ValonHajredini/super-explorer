@@ -60,6 +60,21 @@ struct FastOrderTests {
         }
     }
 
+    /// Folders of every size people have go through the fast pass, too (X28).
+    @Test func aFolderOfAnySizeIsInExactlyTheExactOrder() {
+        for count in Array(0...40) + [64, 100, 333, 999] {
+            for seed in 1...4 {
+                let entries = makeEntries(randomNames(count, seed: UInt64(count * 10 + seed), accents: true), dirEvery: 3)
+                for key in SortKey.allCases {
+                    let spec = SortSpec(key, ascending: seed % 2 == 0)
+                    #expect(
+                        FinderOrder.sorted(entries, by: spec, foldersFirst: seed > 2).map(\.url)
+                            == FinderOrder.exactSorted(entries, by: spec, foldersFirst: seed > 2).map(\.url), "\(count) entries by \(key)")
+                }
+            }
+        }
+    }
+
     @Test func plainAsciiNamesComeOutAlmostSortedFromTheFastPass() {
         // the exact pass is only a cheap check when the fast pass was right: count how many neighbours it got in the wrong order
         let entries = makeEntries(randomNames(20_000, seed: 99, accents: false))

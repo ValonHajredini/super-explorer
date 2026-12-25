@@ -176,12 +176,13 @@ struct ViewLayoutMenuTests {
             let migration = try await Self.state(app)["migration"]
             #expect(migration["changed"].bool == true)
             #expect(migration["before"].strings == saved)
-            #expect(migration["after"].strings == ["NSToolbarToggleSidebarItem", "nav", "pathbar", "view-layout", "search", "preview.toggle"])
+            // (the system's sidebar button became the app's own with TB5)
+            #expect(migration["after"].strings == ["sidebar.toggle", "nav", "pathbar", "view-layout", "search", "preview.toggle"])
         }
         // the next window finds a list that is already right
         let again = try Data(contentsOf: URL(fileURLWithPath: userData + "/e2e-toolbar-config.json"))
         let object = try #require(try JSONSerialization.jsonObject(with: again) as? [String: Any])
-        #expect(object["TB Item Identifiers"] as? [String] == ["NSToolbarToggleSidebarItem", "nav", "pathbar", "view-layout", "search", "preview.toggle"])
+        #expect(object["TB Item Identifiers"] as? [String] == ["sidebar.toggle", "nav", "pathbar", "view-layout", "search", "preview.toggle"])
         #expect(object["TB Display Mode"] as? Int == 2, "the rest of the saved configuration is untouched")
     }
 

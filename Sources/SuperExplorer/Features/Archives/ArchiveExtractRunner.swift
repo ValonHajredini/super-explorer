@@ -40,6 +40,7 @@ enum ArchiveExtractRunner {
     // MARK: the work
 
     static func extract(_ archive: URL, into folder: URL, ctx: CommandContext) {
+        let arrivals = Arrivals()
         let center = TransferCenter.shared
         // `begin` is synchronous: transfers keep the order of the user's actions
         let transfer = center.begin(kind: .extract, sources: [archive], destination: folder, window: ctx.window.window)
@@ -53,16 +54,8 @@ enum ArchiveExtractRunner {
             ArchiveStats.shared.extractionsFinished += 1
             if result.cancelled { ArchiveStats.shared.extractionsCancelled += 1 }
             FileOpAlerts.shared.showFailures(result.failures, action: .extract, on: ctx.window.window)
-            await follow(result.landed, ctx: ctx, folder: folder)
+            await arrivals.select(result.landed, in: folder, pane: ctx.paneID)  // Finder selects what it just made
         }
-    }
-
-    /// The new folder is selected in the pane that shows the folder it landed in (Finder selects what it just made).
-    private static func follow(_ urls: [URL], ctx: CommandContext, folder: URL) async {
-        guard !urls.isEmpty else { return }
-        await ListingWaiter.wait(for: urls, in: folder)
-        guard let pane = ctx.model.pane(ctx.paneID), pane.path == folder.fileNormalized else { return }
-        ctx.model.setSelection(ctx.paneID, urls.filter { $0.parentFolder == folder.fileNormalized })
     }
 }
 

@@ -39,7 +39,10 @@ final class GalleryViewController: NSViewController, NSCollectionViewDataSource,
     private let message = NSTextField(labelWithString: "")
 
     private var entries: [FileEntry] = []
-    private var indexByURL: [URL: Int] = [:]
+    private var indexByURL = EntryIndex([])
+    /// How often the strip's tiles were made anew, and how many were shown anew in place (tests).
+    private var stripReloads = 0
+    private var tileRefreshes = 0
     private var applyingModel = false
     private var loop: ObservationLoop?
     /// The selection as the user (not the model) last left it, the start of the range ⇧ extends, and the item last clicked or
@@ -180,7 +183,7 @@ final class GalleryViewController: NSViewController, NSCollectionViewDataSource,
 
     override func viewDidAppear() {
         super.viewDidAppear()
-        if context.isActivePane { view.window?.makeFirstResponder(collectionView) }  // only the active pane's view: another pane of a split tab never takes the keyboard (SP1)
+        context.giveKeyboard(to: collectionView)
         GalleryProbe.current = self
         if let window = view.window {
             observers.removeAll()
@@ -220,7 +223,8 @@ final class GalleryViewController: NSViewController, NSCollectionViewDataSource,
         applyingModel = true
         defer { applyingModel = false }
 
-        if pane.path != watchedFolder {
+        let sameFolder = pane.path == watchedFolder
+        if !sameFolder {
             watchedFolder = pane.path
             settled = false
             anchorURL = nil
@@ -234,9 +238,19 @@ final class GalleryViewController: NSViewController, NSCollectionViewDataSource,
         }
 
         var reloaded = false
-        if newEntries != entries {
+        // the same files in the same order, and one was written to: its own tile follows, in place (as in the icon grid, X28)
+        let written = sameFolder && view.window?.isShown == true ? ListDiff.between(entries, newEntries, maxStretch: 0)?.changed : nil
+        if let written, !written.isEmpty {
             entries = newEntries
-            indexByURL = Dictionary(uniqueKeysWithValues: entries.enumerated().map { ($1.url, $0) })
+            for index in written {
+                guard let item = collectionView.item(at: IndexPath(item: index, section: 0)) as? GalleryItem else { continue }  // out of sight
+                item.refresh(with: entries[index])
+                tileRefreshes += 1
+            }
+        } else if newEntries != entries {
+            entries = newEntries
+            indexByURL = paneEntries.index
+            stripReloads += 1
             collectionView.reloadData()
             reloaded = true
             refreshInset()
@@ -250,7 +264,7 @@ final class GalleryViewController: NSViewController, NSCollectionViewDataSource,
                 lastPushedSelection = selection
                 anchorURL = first
                 focusURL = first
-                context.model.setSelection(context.paneID, selection)
+                context.model.setSelection(context.paneID, selection, byUser: false)
             }
         }
         // the item on show is gone (deleted, moved away) and nothing else is selected: the one that took its place
@@ -261,7 +275,7 @@ final class GalleryViewController: NSViewController, NSCollectionViewDataSource,
             lastPushedSelection = selection
             anchorURL = next
             focusURL = next
-            context.model.setSelection(context.paneID, selection)
+            context.model.setSelection(context.paneID, selection, byUser: false)
         }
 
         // the items the model selects → the strip
@@ -625,7 +639,7 @@ final class GalleryViewController: NSViewController, NSCollectionViewDataSource,
                 "noPicture": stats.noPicture, "cancelled": stats.cancelled, "inFlight": stats.inFlight, "peakInFlight": stats.peakInFlight,
                 "maxConcurrent": GalleryPreviewLoader.maxConcurrent,
             ],
-            "residentMB": loaded, "bench": bench?.json ?? [:] as [String: Any],
+            "residentMB": loaded, "bench": bench?.json ?? [:] as [String: Any], "reloads": stripReloads, "refreshes": tileRefreshes,
         ]
     }
 
@@ -719,7 +733,7 @@ extension GalleryViewController: RenameableContent {
         // the item was only just created and the listing is still catching up
         guard let index = indexByURL[target] else { return again() }
         guard previewURL == target else {
-            if context.model.pane(context.paneID)?.selection != [target] { context.model.setSelection(context.paneID, [target]) }
+            if context.model.pane(context.paneID)?.selection != [target] { context.model.setSelection(context.paneID, [target], byUser: false) }
             focusURL = target
             return again()
         }

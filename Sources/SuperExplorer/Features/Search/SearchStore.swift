@@ -39,7 +39,7 @@ final class SearchStore {
 
     init(context: WindowContext) {
         self.context = context
-        loop = ObservationLoop { [weak self] in self?.reconcile() }
+        loop = ObservationLoop { [weak self] in self?.follow() }
         journalObserver = NotificationCenter.default.addObserver(forName: FileJournal.didRecord, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.fileOperationHappened() }
         }
@@ -84,8 +84,10 @@ final class SearchStore {
 
     // MARK: following the model
 
-    /// Runs inside the observation loop: sessions follow the panes' `search`. Cheap when nothing relevant changed.
-    private func reconcile() {
+    /// Runs inside the observation loop: sessions follow the panes' `search`. Cheap when nothing relevant changed. A pane that is about to
+    /// make another view calls it first (`PaneViewController`): two loops run in no fixed order, and the gallery that came back after a search
+    /// found the hits still standing there and nothing selected — so it selected the first hit (X28).
+    func follow() {
         let panes = context.model.state.tabs.flatMap(\.panes)
         let searching = Dictionary(uniqueKeysWithValues: panes.compactMap { $0.search == nil ? nil : ($0.id, $0) })
 
@@ -111,9 +113,10 @@ final class SearchStore {
         let session = SearchSession(paneID: pane.id, root: pane.path, spec: spec, selectionBefore: pane.selection)
         session.onOrdered = { [weak self] session, replaced in self?.ordered(session, replaced: replaced) }
         sessions[pane.id] = session
+        context.model.viewMakesRoom(pane.id, for: nil)
         // the pane shows results now: what was selected in the folder is not on screen any more
         context.model.paneEntries(pane.id).setOverride([])
-        if !pane.selection.isEmpty { context.model.setSelection(pane.id, []) }
+        if !pane.selection.isEmpty { context.model.setSelection(pane.id, [], byUser: false) }
         run(session, key: key)
     }
 
@@ -134,7 +137,7 @@ final class SearchStore {
         guard pane.path == session.root else { return }
         let kept = pane.selection.filter { $0.parentFolder == session.root }
         let restored = kept.isEmpty ? session.selectionBefore : kept
-        if restored != pane.selection { model.setSelection(pane.id, restored) }
+        if restored != pane.selection { model.setSelection(pane.id, restored, byUser: false) }
     }
 
     // MARK: walking
@@ -194,7 +197,7 @@ final class SearchStore {
         if replaced || session.status == .done, !pane.selection.isEmpty {
             let present = Set(entries.map(\.url))
             let kept = pane.selection.filter { present.contains($0) }
-            if kept != pane.selection { context.model.setSelection(pane.id, kept) }
+            if kept != pane.selection { context.model.setSelection(pane.id, kept, byUser: false) }
         }
     }
 

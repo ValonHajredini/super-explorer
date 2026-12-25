@@ -13,6 +13,17 @@ final class BrowserModel {
     /// Where each pane's view says it is scrolled right now (`ScrollStateful`): asked for the moment a pane LEAVES a
     /// folder, so Back / Forward bring it back at the same place (N1). Registered by `PaneViewController`.
     @ObservationIgnored var scrollSavers: [PaneID: @MainActor () -> ScrollState?] = [:]
+    /// Goes up whenever the user goes somewhere in the pane they are in (a folder, a tag, Back, Up) or chooses another view for it. What they were
+    /// typing in the search field or the address bar is over then, and the files get the keyboard (`PaneAreaViewController`). A folder that was
+    /// renamed or went away under the pane, or a terminal's `cd` beside it, does not count: they take nothing from who is typing.
+    private(set) var journeys = 0
+    /// Called before the user goes somewhere or chooses another view: a file's name that is still being typed in a pane is kept first, as a
+    /// click elsewhere keeps it. Left to the reload that follows, it was thrown away, and in the gallery its field stayed open over the next
+    /// folder (X28). `PaneAreaViewController` sets it.
+    @ObservationIgnored var onDeparture: (@MainActor () -> Void)?
+    /// How often the user has selected something else in each pane: a click, an arrow key, a typed name. (What the app itself selects or lets
+    /// go of does not count.) What an operation brings is not selected over their head: `Arrivals`.
+    @ObservationIgnored private var picksByPane: [PaneID: Int] = [:]
 
     init(startPath: URL) {
         state = BrowserState(startPath: startPath)
@@ -80,19 +91,33 @@ final class BrowserModel {
 
     // MARK: actions
 
-    func navigate(_ id: PaneID, to url: URL, select: [URL] = [], replace: Bool = false) {
+    /// `byUser: false` = nobody asked for it here (the terminal beside this pane went to another folder).
+    func navigate(_ id: PaneID, to url: URL, select: [URL] = [], replace: Bool = false, byUser: Bool = true) {
         // `replace` moves what the pane already shows (a vanished folder, an ejected drive): a terminal only takes the new name
+        if byUser, !replace { onDeparture?() }
         guard let id = replace ? id : filePane(for: id, at: url) else { return }
         if !replace { rememberScroll(id) }
         state.navigate(id, to: url, select: select, replace: replace)
-        sync(id)
+        if replace || !byUser { sync(id) } else { arrived(id) }
     }
 
-    func goBack(_ id: PaneID) { guard let id = filePane(for: id) else { return }; rememberScroll(id); if state.goBack(id) { sync(id) } }
-    func goForward(_ id: PaneID) { guard let id = filePane(for: id) else { return }; rememberScroll(id); if state.goForward(id) { sync(id) } }
-    func goUp(_ id: PaneID) { guard let id = filePane(for: id) else { return }; rememberScroll(id); if state.goUp(id) { sync(id) } }
+    func goBack(_ id: PaneID) { walk(filePane(for: id)) { $0.goBack($1) } }
+    func goForward(_ id: PaneID) { walk(filePane(for: id)) { $0.goForward($1) } }
+    func goUp(_ id: PaneID) { walk(filePane(for: id)) { $0.goUp($1) } }
     /// Walk to an entry of the pane's history (a Back / Forward button's menu).
-    func go(_ id: PaneID, toHistory index: Int) { rememberScroll(id); if state.go(id, toHistory: index) { sync(id) } }
+    func go(_ id: PaneID, toHistory index: Int) { walk(id) { $0.go($1, toHistory: index) } }
+
+    private func walk(_ id: PaneID?, _ step: (inout BrowserState, PaneID) -> Bool) {
+        guard let id else { return }
+        onDeparture?()
+        rememberScroll(id)
+        if step(&state, id) { arrived(id) }
+    }
+
+    private func arrived(_ id: PaneID) {
+        if id == state.activePane.id { journeys += 1 }
+        sync(id)
+    }
 
     // MARK: terminals (TM1: `Features/Terminal`; the rules are Core's `TerminalPane`)
 
@@ -204,23 +229,35 @@ final class BrowserModel {
     }
 
     /// `normalized: true` = the URLs come from a listing (already normal), so a 100,000-row ⌘A neither rebuilds nor re-compares them.
-    func setSelection(_ id: PaneID, _ urls: [URL], anchor: URL? = nil, normalized: Bool = false) {
+    /// `byUser: false` = nobody picked this (`picks`): a copy has arrived, a file is gone from the disk.
+    func setSelection(_ id: PaneID, _ urls: [URL], anchor: URL? = nil, normalized: Bool = false, byUser: Bool = true) {
         guard let current = state.pane(id) else { return }
         let wanted = normalized ? urls : urls.map(\.fileNormalized)
         // an unchanged selection (the same array, usually: equal arrays sharing one buffer compare in O(1)) changes nothing — unless
         // the caller names another anchor
         if current.selection == wanted, anchor == nil || anchor?.fileNormalized == current.anchor { return }
+        if byUser { picksByPane[id, default: 0] += 1 }
         state.setSelection(id, wanted, anchor: anchor, normalized: true)
     }
 
-    func setViewMode(_ id: PaneID, _ mode: String) { guard let id = filePane(for: id) else { return }; state.setViewMode(id, mode); sync(id) }
+    func picks(in id: PaneID) -> Int { picksByPane[id] ?? 0 }
+
+    /// `remembered`: the folder the pane came to has a view of its own (`FolderViewMemoryFeature`); else the user chose it.
+    func setViewMode(_ id: PaneID, _ mode: String, remembered: Bool = false) {
+        guard let id = filePane(for: id) else { return }
+        let changes = state.pane(id)?.viewMode != mode
+        if changes, !remembered { onDeparture?() }
+        state.setViewMode(id, mode)
+        if changes, !remembered { arrived(id) } else { sync(id) }
+    }
     func setSort(_ id: PaneID, _ sort: SortSpec) { guard let id = filePane(for: id) else { return }; state.setSort(id, sort); sync(id) }
     func setShowHidden(_ id: PaneID, _ on: Bool) { guard let id = filePane(for: id) else { return }; state.setShowHidden(id, on); sync(id) }
     /// List the files tagged `name` in the pane (T1); `nil` = the folder again. The entries come from `PaneEntrySources`.
     func setTaggedFiles(_ id: PaneID, _ name: String?) {
         guard let id = name == nil ? id : filePane(for: id) else { return }
+        onDeparture?()
         state.setTaggedFiles(id, name)
-        sync(id)
+        if name == nil { sync(id) } else { arrived(id) }  // a tag in the sidebar is a place to go to, like a folder there
     }
 
     /// Open, change or (`nil`, or blank text) close the pane's search (S1). `Features/Search` follows it and shows the results.
@@ -235,7 +272,12 @@ final class BrowserModel {
         for pane in state.tabs.flatMap(\.panes) { _ = paneEntries(pane.id) }
     }
 
-    func activatePane(_ id: PaneID) { state.activatePane(id) }
+    /// (The pane that is the active one already changes nothing: a write to `state`, even an equal one, makes everything that follows the
+    /// window look again.)
+    func activatePane(_ id: PaneID) {
+        guard state.activeTab.activePaneID != id else { return }
+        state.activatePane(id)
+    }
 
     // MARK: split panes (SP1: `Features/SplitView`; the rules are Core's `SplitLayout`)
 
@@ -261,6 +303,7 @@ final class BrowserModel {
             entriesByPane.removeValue(forKey: id)?.unbind()
             scrollSavers[id] = nil
             selectedCache[id] = nil
+            picksByPane[id] = nil
         }
     }
 
@@ -314,16 +357,44 @@ final class BrowserModel {
         state.recordScroll(id, saver())
     }
 
+    /// The pane stays in its folder, but its view makes room for another one: the view `viewMode` the user chose, or (`nil`) the results of a
+    /// search. The entry keeps where it stands, so the view comes back as it was (X28) — unless it already knows where `viewMode` was: Back has
+    /// just brought the folder, and the view the folder was left in comes a moment later.
+    func viewMakesRoom(_ id: PaneID, for viewMode: String?) {
+        guard let saver = scrollSavers[id], let pane = state.pane(id) else { return }
+        if let viewMode, pane.rememberedScroll?.viewMode == viewMode { return }
+        state.recordScroll(id, saver())
+    }
+
     // MARK: follow moves (U1 — see `FollowMoves`)
 
-    /// A folder was renamed or moved: every pane of this window that shows it, or holds it in its history or selection, follows.
+    /// A folder was renamed or moved: every pane of this window that shows it, or holds it in its history or selection, follows — and stays
+    /// where it is scrolled (X28).
     func followMoves(_ moves: [PathMove]) {
-        for id in state.followMoves(moves) { sync(id) }
+        let table = PathMoveTable(moves)
+        for pane in state.tabs.flatMap(\.panes) where table.destination(of: pane.path.path) != nil { staysWhereItIs(pane.id) }
+        follow { $0.followMoves(table) }
+    }
+
+    /// Changes `state` only when a pane of this window is concerned: every rename made all the tabs look at everything they show again.
+    private func follow(_ change: (inout BrowserState) -> [PaneID]) {
+        var next = state
+        let changed = change(&next)
+        guard !changed.isEmpty else { return }
+        state = next
+        for id in changed { sync(id) }
+    }
+
+    /// The files leave the screen, or the folder gets another name, and nobody went anywhere: the entry keeps where the view stands. (A view
+    /// that shows no files at this moment — the "no longer exists" of a folder that is about to be followed — has nothing to say about it.)
+    func staysWhereItIs(_ id: PaneID) {
+        guard state.pane(id)?.isSearching != true, let place = scrollSavers[id]?() else { return }
+        state.recordScroll(id, place)
     }
 
     /// Items went to the Trash: a pane inside one goes to the folder above it, and nobody keeps a trashed item selected.
     func followTrashed(_ trashed: [URL]) {
-        for id in state.followTrashed(trashed) { sync(id) }
+        follow { $0.followTrashed(trashed) }
     }
 
     private func sync(_ id: PaneID) {

@@ -84,6 +84,41 @@ struct VanishedFolderTests {
         #expect(resolution.moved == nil && resolution.ancestor.path == base.path + "/A")
     }
 
+    /// X28 — a project's folder is renamed in a terminal while a tab is deep inside it.
+    @Test func theFoldersAboveAreKnownToo() throws {
+        let base = try makeBase()
+        defer { try? FileManager.default.removeItem(at: base) }
+        let pane = base.appendingPathComponent("Projects/app/src")
+        try mkdir(pane)
+        let known = VanishedFolder.identities(of: pane)
+        for folder in [pane, base.appendingPathComponent("Projects/app"), base.appendingPathComponent("Projects"), base] {
+            #expect(known[folder.path] == FileIdentity.of(at: folder), "\(folder.path)")
+        }
+        #expect(known["/"] == nil)
+
+        try FileManager.default.moveItem(at: base.appendingPathComponent("Projects"), to: base.appendingPathComponent("Work"))
+        let resolution = VanishedFolder.resolve(pane, identity: known[pane.path])
+        #expect(resolution.moved == nil && resolution.ancestor.path == base.path, "its own folder is not to be found beside where it was")
+        let gone = VanishedFolder.goneFolder(pane, above: resolution.ancestor)
+        let identity = try #require(known[gone.path])
+        #expect(VanishedFolder.renamedFolder(identity, in: resolution.ancestor)?.path == base.path + "/Work")
+        #expect(VanishedFolder.identities(of: pane).isEmpty, "nothing is known of a folder that is gone")
+    }
+
+    /// The root of every disk has the same inode, and a disk that comes may get the number of the one that went.
+    @Test func theRootOfADiskIsNobody() {
+        let inodes: [String: (Int32, UInt64)] = [
+            "/Volumes/Backup/Photos/2026": (7, 40), "/Volumes/Backup/Photos": (7, 30), "/Volumes/Backup": (7, 2), "/Volumes": (1, 9),
+        ]
+        func known(_ path: String) -> [String] {
+            VanishedFolder.identities(of: PathUtil.url(path)) { path in inodes[path].map { FileIdentity(device: $0.0, inode: $0.1) } }.keys.sorted()
+        }
+        #expect(known("/Volumes/Backup/Photos/2026") == ["/Volumes/Backup/Photos", "/Volumes/Backup/Photos/2026"])
+        #expect(known("/Volumes/Backup/Photos") == ["/Volumes/Backup/Photos"])
+        #expect(known("/Volumes/Backup") == ["/Volumes/Backup"], "a pane that shows the disk itself: as before")
+        #expect(known("/Volumes") == ["/Volumes"] && known("/nowhere") == [])
+    }
+
     @Test func aDiskThatIsGoneSendsThePaneHome() throws {
         let home = try makeBase()
         let volumes = try makeBase()

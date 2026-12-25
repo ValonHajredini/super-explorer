@@ -39,7 +39,8 @@ final class SplitViewFeature: Feature {
         }
 
         // MARK: panes
-        let several: @MainActor (CommandContext) -> Bool = { $0.model.activeTab.panes.count > 1 && !$0.isEditingText }
+        // (also while a text is being typed, X28: going to a pane ends it, as a press in the pane does — a rename is kept, the crumbs come back)
+        let several: @MainActor (CommandContext) -> Bool = { $0.model.activeTab.panes.count > 1 }
         app.commands.add(
             Command(
                 id: "split.next-pane", order: 410, title: String(localized: "Next Pane"), keys: KeyChord("cmd+opt+right"),
@@ -67,7 +68,7 @@ final class SplitViewFeature: Feature {
                 Command(
                     id: "split.pane-\(n)", order: 420 + n, title: String(localized: "Go to Pane \(n)"), keys: KeyChord("cmd+opt+\(n)"),
                     menu: .view(35, order: 20 + n, submenu: submenu),
-                    when: { SplitActions.pane(number: n, in: $0.window) != nil && !$0.isEditingText },
+                    when: { SplitActions.pane(number: n, in: $0.window) != nil },
                     run: { SplitActions.goTo(number: n, in: $0.window) }))
         }
         app.commands.add(
@@ -115,6 +116,11 @@ final class SplitViewFeature: Feature {
                     guard let next = tab.shape.next(after: tab.activePaneID) else { return }
                     ctx.window.window?.contentViewController?.paneController(next)?.focusContent()
                 })
+            // …and lets go of the keyboard, as AppKit does when the view that has it leaves the window
+            app.commands.add(
+                Command(id: "split.e2e-keyboard-to-nobody", order: 915, title: "E2E Keyboard to Nobody") { ctx in
+                    ctx.window.window?.makeFirstResponder(nil)
+                })
             // …and moves the column divider 100 pt the way VoiceOver does, through the splitter's accessibility value
             app.commands.add(
                 Command(id: "split.e2e-accessibility-divider", order: 913, title: "E2E Accessibility Divider") { ctx in
@@ -134,9 +140,11 @@ final class SplitViewFeature: Feature {
 
 // MARK: a click in a pane makes it the active one
 
-/// A mouse press anywhere in a pane — its list, its empty space, its header — makes it the active pane (Hap: any click activates).
-/// The views activate their pane themselves when they select something; this covers the rest (empty space, the header, a view that
-/// does not). The ✕ of a header is left alone: closing a pane that is not the active one keeps the active one active.
+/// A mouse press anywhere in a pane — its list, its empty space, its header, the rim of a shell — makes it the active pane (Hap: any
+/// click activates) and gives it the keyboard. The views activate their pane themselves when they select something; this covers the rest
+/// (empty space, the header, a view that does not), also in the pane that is the active one already while the keyboard is somewhere else
+/// (X28; who takes it from whom is Core's `PanePress`). The ✕ of a header is left alone: closing a pane that is not the active one keeps
+/// the active one active.
 @MainActor
 enum PaneActivation {
     private static var monitor: Any?
@@ -152,21 +160,49 @@ enum PaneActivation {
     private static func handle(_ event: NSEvent) {
         guard let window = event.window, let controller = window.windowController as? BrowserWindowController else { return }
         let context = controller.context
-        let tab = context.model.activeTab
-        guard tab.panes.count > 1, let grid = context.splitGrid, let frameView = window.contentView?.superview else { return }
+        if AppServices.shared.environment.isE2E { probe(event, window: window, context: context) }
+        // a sheet owns its window, an alert the whole app: a press beside it changes nothing behind it
+        guard window.attachedSheet == nil, NSApp.modalWindow == nil, let grid = context.splitGrid,
+            let frameView = window.contentView?.superview
+        else { return }
         // what is under the pointer in the whole window: the toolbar, the sidebar and the bars float over the panes and are not "in" one
         guard let hit = frameView.hitTest(frameView.convert(event.locationInWindow, from: nil)), hit.isDescendant(of: grid),
-            let id = grid.paneID(containing: hit), id != tab.activePaneID
+            let id = grid.paneID(containing: hit), !hit.isInside(PaneCloseButton.self)
         else { return }
-        if hit.isInside(PaneCloseButton.self) { return }
-        context.model.activatePane(id)
-        // a click on a strip (nothing there takes the keyboard): the keyboard follows the pane
-        DispatchQueue.main.async {
-            guard let pane = window.contentViewController?.paneController(id),
-                !((window.firstResponder as? NSView)?.isDescendant(of: pane.view) ?? false)
-            else { return }
-            pane.focusContent()
+        let onControl = hit.isPartOfControl
+        // a press beside the name that is being typed ends it and keeps it, as in Finder — also where nothing takes the keyboard by itself (the
+        // big picture of the gallery, the strips on top), and before a right-click builds its menu
+        if !onControl, InlineRename.isEditing(in: grid), !InlineRename.isField(hit) { SplitActions.finishEditing(in: context) }
+        let wasActive = id == context.model.activeTab.activePaneID
+        if !wasActive { context.model.activatePane(id) }
+        // the view that was pressed may take the keyboard by itself (a list, a name being edited): look once the press has been handled
+        DispatchQueue.main.async { [weak window, weak hit] in
+            window?.contentViewController?.paneController(id)?.takeKeyboard(pressed: hit, paneWasActive: wasActive, onControl: onControl)
         }
+    }
+}
+
+extension PaneActivation {
+    /// What was under the last press (the test driver reads it): the views from the one that was hit up to the pane, the pane's number
+    /// and who had the keyboard before it.
+    private(set) static var lastPress: [String: Any] = [:]
+
+    private static func probe(_ event: NSEvent, window: NSWindow, context: WindowContext) {
+        let tab = context.model.activeTab
+        guard let frameView = window.contentView?.superview,
+            let hit = frameView.hitTest(frameView.convert(event.locationInWindow, from: nil))
+        else { return lastPress = [:] }
+        var chain: [String] = []
+        var view: NSView? = hit
+        while let v = view, !(v is SplitGridView), chain.count < 12 {
+            chain.append(String(describing: type(of: v)))
+            view = v.superview
+        }
+        let pane = context.splitGrid.flatMap { hit.isDescendant(of: $0) ? $0.paneID(containing: hit) : nil }
+        lastPress = [
+            "hit": chain, "pane": pane.map { SplitPaneNumbering.number(of: $0, in: tab) } ?? 0,
+            "wasActive": pane == tab.activePaneID, "keyboardWasIn": String(describing: type(of: window.firstResponder ?? window)),
+        ]
     }
 }
 
@@ -177,6 +213,20 @@ extension NSView {
         while let v = view {
             if v is T { return true }
             view = v.superview
+        }
+        return false
+    }
+
+    /// Is this view a control that is pressed for what it does (a button, a scroll bar, a segment, a field to type in), or a part of one?
+    /// (A table or a label is an `NSControl` too, and is not meant.)
+    var isPartOfControl: Bool {
+        var view: NSView? = self
+        while let v = view, !(v is SplitPaneContainer) {
+            switch v {
+            case is NSButton, is NSSegmentedControl, is NSScroller, is NSSlider, is NSStepper, is NSDatePicker, is NSSwitch: return true
+            case let field as NSTextField where field.isEditable: return true
+            default: view = v.superview
+            }
         }
         return false
     }
@@ -192,15 +242,17 @@ enum SplitProbe {
         let tab = context.model.activeTab
         let grid = context.splitGrid
         let frames = grid?.containerFrames() ?? [:]
+        let visible = grid?.containerFrames(visible: true) ?? [:]
         var panes: [[String: Any]] = []
         for pane in tab.panes {
-            let frame = frames[pane.id] ?? .zero
+            let frame = frames[pane.id] ?? .zero, seen = visible[pane.id] ?? .zero
             panes.append([
                 "number": SplitPaneNumbering.number(of: pane.id, in: tab),
                 "id": pane.id.raw,
                 "active": pane.id == tab.activePaneID,
                 "path": pane.path.path,
                 "frame": ["x": frame.minX, "y": frame.minY, "width": frame.width, "height": frame.height],
+                "visible": ["x": seen.minX, "y": seen.minY, "width": seen.width, "height": seen.height],
             ])
         }
         return [
@@ -218,6 +270,10 @@ enum SplitProbe {
             // the pane the keyboard is in (0 = none of them: the toolbar, the sidebar, a bar, nobody)
             "keyboardPane": grid?.keyboardPane.map { SplitPaneNumbering.number(of: $0, in: tab) } ?? 0,
             "fullKeyboardAccess": SplitActions.tabWalksControls,
+            "firstResponder": controller.window.map { String(describing: type(of: $0.firstResponder ?? $0)) } ?? "",
+            "keyboardMoves": grid?.keyboardMoves ?? 0,
+            "keyboardRescues": grid?.keyboardRescues ?? 0,
+            "lastPress": PaneActivation.lastPress,
         ]
     }
 }

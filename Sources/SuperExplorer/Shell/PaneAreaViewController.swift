@@ -7,6 +7,7 @@ final class PaneAreaViewController: NSViewController {
     private let context: WindowContext
     private var controllers: [PaneID: PaneViewController] = [:]
     private var loop: ObservationLoop?
+    private var journeys = 0
     let grid = SplitGridView()
 
     init(context: WindowContext) {
@@ -23,6 +24,11 @@ final class PaneAreaViewController: NSViewController {
         grid.onKeyboardMoved = { [weak self] id in
             guard let model = self?.context.model, model.activeTab.activePaneID != id else { return }
             model.activatePane(id)
+        }
+        grid.onKeyboardLost = { [weak self] in self?.focusActivePane() }
+        context.model.onDeparture = { [weak self] in
+            guard let self, SplitActions.finishEditing(in: context) else { return }
+            focusActivePane()
         }
         loop = ObservationLoop { [weak self] in self?.sync() }
     }
@@ -50,6 +56,12 @@ final class PaneAreaViewController: NSViewController {
         // active pane and the keyboard never part (SP1), so the keyboard follows
         if let typing = grid.keyboardPane, typing != tab.activePaneID, tab.panes.contains(where: { $0.id == typing && $0.isTerminal }) {
             focusActivePane()
+        }
+        // …and the user went to a folder (Back, a row of the sidebar) or chose another view while the search field, the address bar or the
+        // title in the preview had the keyboard: they are done there, as in Finder, and the arrows are the files' (X28)
+        if journeys != context.model.journeys {
+            journeys = context.model.journeys
+            if context.isInTextOutsideThePanes { focusActivePane() }
         }
     }
 

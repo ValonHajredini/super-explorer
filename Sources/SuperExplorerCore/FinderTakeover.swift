@@ -307,3 +307,15 @@ public struct TakeoverWatchRules: Sendable {
 
     public init() {}
 }
+
+/// The window that took Finder's place keeps the focus (X10b) — unless it was the user who gave it to another window.
+public enum FocusGuardRules {
+    /// How long ago the user's click or key press may be for what happens now to be its doing, in seconds.
+    public static let moment = 0.5
+
+    /// `madeAt`: when the button or key went down; `handledAt`: when the app got to it (`nil` = it does not know). An app that is busy — it has
+    /// just made a window — gets to a click later than a moment after it was made, and it is the user's all the same (X28).
+    public static func isUsersDoing(madeAt: Double, handledAt: Double?, now: Double) -> Bool {
+        now - max(madeAt, handledAt ?? madeAt) < moment
+    }
+}

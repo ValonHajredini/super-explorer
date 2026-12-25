@@ -23,6 +23,8 @@ final class ColumnViewController: NSViewController, NSBrowserDelegate, Focusable
     /// The pane folder whose listing was asked to look again because a column showed it gone (`leaveVanishedFolder`, once each).
     private var relistAsked: URL?
     private var syncScheduled = false
+    /// A view made anew is filled before it has its size: the browser scrolled the selected rows into a column of no height (X28).
+    private var hasShownItsSelection = false
     /// How often each folder's column was reloaded (the test driver reports it: a change must reload only the column it is in).
     private var reloads: [String: Int] = [:]
     /// What the last drag out of the browser put on the pasteboard (the test driver reports it).
@@ -105,6 +107,12 @@ final class ColumnViewController: NSViewController, NSBrowserDelegate, Focusable
         ColumnViews.add(self)
         FolderIconSurfaces.shared.register(self)  // X16
         dropAdapter = ColumnDragDrop(browser: browser, context: context) { [weak self] url in self?.place(of: url).map { ($0.column, $0.row) } }
+        // while WE change the browser its columns keep the keyboard if they have it, and take it back if a rebuilt column dropped it
+        browser.mayTakeKeyboard = { [weak self] in
+            guard let self, applying, let window = browser.window, let holder = window.firstResponder else { return true }
+            if holder === window { return context.isActivePane }
+            return (holder as? NSView)?.isDescendant(of: browser) ?? false
+        }
         applying = true
         browser.loadColumnZero()
         applying = false
@@ -113,7 +121,7 @@ final class ColumnViewController: NSViewController, NSBrowserDelegate, Focusable
 
     override func viewDidAppear() {
         super.viewDidAppear()
-        if context.isActivePane { view.window?.makeFirstResponder(browser) }  // only the active pane's view: another pane of a split tab never takes the keyboard (SP1)
+        context.giveKeyboard(to: browser)
     }
 
     isolated deinit {
@@ -143,6 +151,17 @@ final class ColumnViewController: NSViewController, NSBrowserDelegate, Focusable
     override func viewDidLayout() {
         super.viewDidLayout()
         placeMessage()
+        guard !hasShownItsSelection, view.window != nil, browser.bounds.height > browser.rowHeight else { return }
+        hasShownItsSelection = true
+        DispatchQueue.main.async { [weak self] in self?.bringSelectionIntoSight() }  // the insets come in a second round of the layout
+    }
+
+    private func bringSelectionIntoSight() {
+        guard browser.isLoaded, browser.lastColumn >= 0 else { return }
+        for column in 0...browser.lastColumn {
+            guard let row = browser.selectedRowIndexes(inColumn: column)?.first, !rowIsOnScreen(row, inColumn: column) else { continue }
+            browser.scrollRowToVisible(row, inColumn: column)
+        }
     }
 
     /// A folder that cannot be listed (no permission, gone) says why in its own column, which is empty and the last one: a
@@ -183,6 +202,9 @@ final class ColumnViewController: NSViewController, NSBrowserDelegate, Focusable
         if !rootChanged, shown.matches(wanted) { return }
         apply(wanted, shown: shown, rebuild: rootChanged || shown.columns.first?.folder != wanted.columns.first?.folder)
     }
+
+    /// Has the browser selected what the pane says? It hears of a new selection a turn later.
+    var showsThePane: Bool { model.pane(paneID).map { currentPlan().matches(plan(for: $0)) } ?? true }
 
     private func plan(for pane: PaneState) -> ColumnPlan {
         var isFolder = false

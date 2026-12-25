@@ -72,6 +72,22 @@ struct TerminalSetupsTests {
         #expect(terminal.focusedShell == terminal.shells[1], "the shell that had the keyboard has it again")
     }
 
+    /// X28 — the project's folder got another name: its setup opened the folder above it, with every shell there.
+    @Test func aSetupFollowsAFolderThatGotAnotherName() throws {
+        var setups = TerminalSetups()
+        let setup = try added(&setups, "mybenpapi", projectTab())
+        let other = try added(&setups, "other", TabState(panes: [PaneState(path: u("/work/mybenpapi2"))], activePaneID: nil))
+        let moved = setups.followMoves([PathMove(from: u("/work/mybenpapi"), to: u("/work/api"))])
+        #expect(moved && setups.setup(id: other.id) == other, "a folder whose name only starts the same is another one")
+        let saved = try #require(setups.setup(id: setup.id)?.tab)
+        #expect(saved.panes.map(\.path) == ["/work/api/app", "/work/api"] && saved.panes[0].history == ["/work/api/app"])
+        let tab = try #require(setups.setup(id: setup.id).flatMap(TabState.init(restoringSetup:)))
+        let terminal = try #require(tab.terminalPanes.first)
+        #expect(terminal.shells.map { terminal.folder(ofShell: $0)?.path } == ["/work/api", "/work/api", "/work/api/web"])
+        let again = setups.followMoves([PathMove(from: u("/work/mybenpapi"), to: u("/work/api"))])
+        #expect(!again, "said twice (two windows): nothing changes")
+    }
+
     @Test func aSetupSurvivesJSONAndAFileOfSetups() throws {
         var setups = TerminalSetups()
         setups.add(name: "mybenpapi", tab: try projectTab())

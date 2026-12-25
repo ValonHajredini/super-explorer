@@ -121,17 +121,6 @@ struct GroupsTests {
         #expect(b.group("o")?.paths == ["/q/A"])
     }
 
-    @Test func movesApplyInsideOutAndNeverAsAChain() {
-        let moves = [(from: "/a", to: "/b"), (from: "/a/c", to: "/x")]
-        #expect(GroupMoves.rebase("/a", moves) == "/b")
-        #expect(GroupMoves.rebase("/a/d", moves) == "/b/d")
-        #expect(GroupMoves.rebase("/a/c/d", moves) == "/x/d")  // the innermost move wins
-        #expect(GroupMoves.rebase("/ab/d", moves) == "/ab/d")  // a name that merely starts the same is not inside
-        #expect(GroupMoves.rebase("/q", moves) == "/q")
-        #expect(GroupMoves.rebase("/a", [(from: "/a", to: "/b"), (from: "/b", to: "/c")]) == "/b")  // not /a → /b → /c
-        #expect(GroupMoves.rebase("/a/x", [(from: "/", to: "/z"), (from: "/a", to: "/a")]) == "/a/x")  // / and a move onto itself are ignored
-    }
-
     @Test func aFolderRebasedOntoAnotherOfTheGroupIsHeldOnce() {
         var b = book()
         _ = b.rebase { $0 == "/p/Clients" ? "/p/Projects" : $0 }

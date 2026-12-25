@@ -21,7 +21,15 @@ final class SplitGridView: NSView, NSSplitViewDelegate {
     /// The keyboard went into another pane without a click or a pane key (Full Keyboard Access' Tab, a feature that focuses a view):
     /// that pane is the one the user is in now.
     var onKeyboardMoved: ((PaneID) -> Void)?
+    /// Nobody has the keyboard any more (the view that had it left the window, or a field ended and AppKit found no next one), and nobody
+    /// took it since: the active pane gets it, or the keys would do nothing until a click (X28).
+    var onKeyboardLost: (() -> Void)?
     private var focusObservation: NSKeyValueObservation?
+    /// How often the window's keyboard went from one view to another (the test driver: it must not while nobody touches the app).
+    private(set) var keyboardMoves = 0
+    /// How often nobody had it and the active pane got it back.
+    private(set) var keyboardRescues = 0
+    private var looksForKeyboard = false
 
     private(set) var shape = SplitShape(layout: .single, panes: [])
     private(set) var sizes = SplitSizes.equal
@@ -80,12 +88,17 @@ final class SplitGridView: NSView, NSSplitViewDelegate {
         if structureChanged {
             let grew = newShape.ids.count > shape.ids.count && !shape.ids.isEmpty
             let keyboardWasHere = (window?.firstResponder as? NSView).map { $0.isDescendant(of: self) } ?? true
+            // A terminal beside the files closed by itself (its shell ended) while a file's name was being typed: that goes on (X28). When the
+            // user arranges the panes, the name was kept before they came here (`SplitActions.finishEditing`).
+            let renaming = InlineRename.suspend(in: self)
             shape = newShape
             rebuild()
+            if let renaming { InlineRename.resume(renaming) }
             DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
                 // more panes than the window has room for: it grows once they are laid out
-                if grew { self?.ensureRoom() }
-                if keyboardWasHere { self?.onRearranged?() }
+                if grew { ensureRoom() }
+                if keyboardWasHere, !InlineRename.isEditing(in: self) { onRearranged?() }
             }
         }
         // a terminal that was split needs more room than a list: the dividers and the window's minimum follow
@@ -211,7 +224,10 @@ final class SplitGridView: NSView, NSSplitViewDelegate {
             self, selector: #selector(windowShowedOrHid), name: NSWindow.didChangeOcclusionStateNotification, object: window)
         // `firstResponder` is KVO-compliant and only ever changes on the main thread
         focusObservation = window.observe(\.firstResponder) { [weak self] _, _ in
-            MainActor.assumeIsolated { self?.keyboardMoved() }
+            MainActor.assumeIsolated {
+                self?.keyboardMoves += 1
+                self?.keyboardMoved()
+            }
         }
     }
 
@@ -223,7 +239,22 @@ final class SplitGridView: NSView, NSSplitViewDelegate {
         return paneID(containing: view)
     }
 
+    /// The window itself is the first responder: nobody has the keyboard. Whoever ended a field mostly hands it on in the same breath (the
+    /// search field, a rename, a new arrangement of the panes), so look again a moment later.
+    private func keyboardMayBeLost() {
+        guard let window, window.firstResponder === window, !looksForKeyboard else { return }
+        looksForKeyboard = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
+            guard let self else { return }
+            looksForKeyboard = false
+            guard let window = self.window, window.isVisible, window.firstResponder === window else { return }
+            keyboardRescues += 1
+            onKeyboardLost?()
+        }
+    }
+
     private func keyboardMoved() {
+        keyboardMayBeLost()
         // a window that is being put on screen picks a first key view on its own (the first pane's list): that is AppKit, not the
         // user — the active pane a session saved stays, and `present` gives it the keyboard
         guard shape.ids.count > 1, window?.isVisible == true, let id = keyboardPane else { return }
@@ -466,10 +497,11 @@ final class SplitGridView: NSView, NSSplitViewDelegate {
         }
     }
 
-    func containerFrames() -> [PaneID: NSRect] {
+    /// Each pane's frame in window coordinates (from the top left); `visible`: only the part the toolbar, the sidebar and the bars leave.
+    func containerFrames(visible: Bool = false) -> [PaneID: NSRect] {
         var out: [PaneID: NSRect] = [:]
         for (id, container) in containers {
-            let r = container.convert(container.bounds, to: nil)
+            let r = container.convert(visible ? container.safeAreaRect : container.bounds, to: nil)
             out[id] = NSRect(x: r.minX, y: (window?.contentView?.bounds.height ?? 0) - r.maxY, width: r.width, height: r.height)
         }
         return out

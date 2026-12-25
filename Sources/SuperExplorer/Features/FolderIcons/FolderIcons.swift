@@ -179,10 +179,10 @@ final class FolderIcons {
 
     /// Something happened directly inside these child folders of `folder` (`names` = their names, `nil` = look at every one).
     func childrenChanged(in folder: URL, names: Set<String>?) {
+        let prefix = folder.path == "/" ? "/" : folder.path + "/"
         if let names {
-            invalidate(paths: names.map { folder.appendingPathComponent($0).path })
+            invalidate(paths: names.map { prefix + $0 })  // (not through a `URL`: that asks the disk about every name)
         } else {
-            let prefix = folder.path == "/" ? "/" : folder.path + "/"
             let direct = Set(slots.keys.map(\.path).filter { $0.hasPrefix(prefix) && !$0.dropFirst(prefix.count).contains("/") })
             invalidate(paths: direct)
         }

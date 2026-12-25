@@ -27,8 +27,8 @@ final class VanishedHostController: NSViewController {
     private let notice = VanishedNoticeController()
     private var loop: ObservationLoop?
     private var settling: [PaneID: Settling] = [:]
-    /// Who each pane's folder was while it was there — a rename leaves the inode.
-    private var identities: [PaneID: (path: URL, identity: FileIdentity)] = [:]
+    /// Who each pane's folder, and those above it, were while they were there — a rename leaves the inode.
+    private var identities: [PaneID: (path: URL, known: [String: FileIdentity])] = [:]
     private var identityAsked: [PaneID: URL] = [:]
     /// How many times a pane was stepped away (the test driver).
     private(set) var steps = 0
@@ -114,10 +114,11 @@ final class VanishedHostController: NSViewController {
         let path = pane.path
         let id = pane.id
         Task { [weak self] in
-            guard let identity = await Self.identity(of: path), let self else { return }
+            let known = await Self.identities(of: path)
+            guard !known.isEmpty, let self else { return }
             // the pane went on, or the folder was forgotten and asked about again meanwhile: this answer is nobody's
             guard self.identityAsked[id] == path else { return }
-            self.identities[id] = (path, identity)
+            self.identities[id] = (path, known)
             self.identityReads += 1
         }
     }
@@ -177,9 +178,7 @@ final class VanishedHostController: NSViewController {
         let identity = identity(known: path)
         let mountRoots = SessionSanitizer.mountRoots + [environment.volumesDir].compactMap { $0 }
         let resolution = await Self.resolve(path, identity: identity, home: environment.home, mountRoots: mountRoots)
-        // what a rename took where. A pane deep inside the folder that went may find that folder shown by another pane (a split
-        // tab: a folder beside one of its own sub-folders): if IT was renamed, this pane's folder went along — whichever pane's
-        // turn comes first, or the deeper one would take the other out of the folder it is about to follow
+        // what a rename took where: the pane's own folder, or one above it — this pane's folder went along then
         var rename = resolution.moved.map { PathMove(from: path, to: $0) }
         let above = VanishedFolder.goneFolder(path, above: resolution.ancestor)
         if rename == nil, above.path != path.path, let known = self.identity(known: above),
@@ -195,8 +194,11 @@ final class VanishedHostController: NSViewController {
         // a delete names the folder that went (the pane may have been deep inside it)
         let gone = VanishedFolder.goneFolder(path, above: resolution.ancestor)
         if let rename {
-            // renamed: the same folder under another name. The panes follow it the way they follow the app's own renames (U1): what
-            // they show, their history (Back still leads into it) and their selection point at the new name — never a navigation
+            // renamed: the same folder under another name. Whatever else the app remembers by its path goes along first — its view and
+            // order, its "Open here" apps, the setups saved in it, the folder new windows open in: they stayed behind, and the folder came
+            // back without them (X28). The panes follow it the way they follow the app's own renames (U1): what they show, their
+            // history (Back still leads into it) and their selection point at the new name — never a navigation
+            FollowMoves.shared.announce(moves: [rename], except: "panes")
             model.followMoves([rename])
         } else if PathUtil.isInside(path, of: resolution.ancestor) {
             // deleted, with everything in it: every pane of this window inside the dead tree goes to the folder above it, and the
@@ -213,9 +215,9 @@ final class VanishedHostController: NSViewController {
         notice.show(VanishedFolder.message(for: rename?.from ?? gone, moved: rename?.to))
     }
 
-    /// Who the folder at `url` was, when any pane of this window saw it there.
+    /// Who the folder at `url` was, when any pane of this window saw it there, or was in it.
     private func identity(known url: URL) -> FileIdentity? {
-        identities.values.first { $0.path.path == url.path }?.identity
+        identities.values.lazy.compactMap { $0.known[url.path] }.first
     }
 
     /// Is the app itself in the middle of an operation that takes originals away before its journal entry says where they went?
@@ -245,7 +247,7 @@ final class VanishedHostController: NSViewController {
     }
 
     @concurrent
-    private static func identity(of path: URL) async -> FileIdentity? { FileIdentity.of(at: path) }
+    private static func identities(of path: URL) async -> [String: FileIdentity] { VanishedFolder.identities(of: path) }
 
     // MARK: test driver
 

@@ -17,19 +17,16 @@ public struct LauncherMove: Sendable, Equatable {
 public enum LauncherFollow {
     /// `path` after the moves: a path equal to a `from`, or inside it, goes with it. One move applies, the innermost wins; a name
     /// that merely starts the same (`/a/Proj` vs `/a/Project`) is not inside.
-    public static func rebase(_ path: String, _ moves: [LauncherMove]) -> String {
-        let key = LauncherKey.normalize(path)
-        var best: LauncherMove?
-        for move in moves where key == move.from || key.hasPrefix(move.from == "/" ? "/" : move.from + "/") {
-            if best == nil || move.from.count > best!.from.count { best = move }
-        }
-        guard let move = best else { return path }
-        return move.to + key.dropFirst(move.from.count)
-    }
+    public static func rebase(_ path: String, _ moves: [LauncherMove]) -> String { rebase(path, table(moves)) }
+
+    private static func table(_ moves: [LauncherMove]) -> PathMoveTable { PathMoveTable(moves.lazy.map { ($0.from, $0.to) }) }
+
+    private static func rebase(_ path: String, _ moves: PathMoveTable) -> String { moves.destination(of: path) ?? path }
 
     /// The sets after the moves; nil when nothing moved. A set whose new key is taken by another (a folder renamed onto a name that
     /// has a set) keeps the moved folder's set: the folder that is there now is the one that moved.
     public static func rebased(_ sets: [String: LauncherSet], _ moves: [LauncherMove]) -> [String: LauncherSet]? {
+        let moves = table(moves)
         guard !moves.isEmpty else { return nil }
         var changed = false
         var out: [String: LauncherSet] = [:]
@@ -43,7 +40,7 @@ public enum LauncherFollow {
         return changed ? out : nil
     }
 
-    private static func remapApps(_ set: LauncherSet, _ moves: [LauncherMove], _ changed: inout Bool) -> LauncherSet {
+    private static func remapApps(_ set: LauncherSet, _ moves: PathMoveTable, _ changed: inout Bool) -> LauncherSet {
         var copy = set
         for index in copy.items.indices {
             guard case .app(let path, let bundleID) = copy.items[index].kind else { continue }

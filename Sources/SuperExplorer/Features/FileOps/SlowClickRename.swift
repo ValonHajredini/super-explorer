@@ -45,9 +45,12 @@ final class SlowClickRename {
         cancel()
         guard let window = event.window, let controller = window.windowController as? BrowserWindowController else { return }
         let ctx = controller.context.commandContext()
-        guard !ctx.isEditingText, let url = nameURL(under: event, in: window) else { return }
+        guard let url = nameURL(under: event, in: window) else { return }
         let modifiers = !event.modifierFlags.intersection([.command, .shift, .option, .control]).isEmpty
-        guard RenameArming.shouldArm(selectedBeforeClick: ctx.pane.selection, clicked: url, clickCount: event.clickCount, hasModifiers: modifiers)
+        guard
+            RenameArming.shouldArm(
+                selectedBeforeClick: ctx.pane.selection, clicked: url, clickCount: event.clickCount, hasModifiers: modifiers,
+                filesHadTheKeyboard: Self.filesHaveTheKeyboard(ctx))
         else { return }
         downPoint = event.locationInWindow
         let paneID = ctx.paneID
@@ -56,13 +59,22 @@ final class SlowClickRename {
                 guard let self, let controller else { return }
                 self.pending = nil
                 let ctx = controller.context.commandContext(paneID: paneID)
-                // still the one selected item, still nothing being typed
-                guard !ctx.isEditingText, ctx.pane.selection == [url.fileNormalized] else { return }
+                // still the one selected item, and the user still in these files: a key can have taken them to the terminal, the other pane or
+                // the search field meanwhile, and the name would take the keyboard away from there (X28; `KeyRouter` takes such keys before
+                // the monitor hears of them)
+                guard Self.filesHaveTheKeyboard(ctx), ctx.pane.selection == [url.fileNormalized] else { return }
                 controller.context.beginRename(url, in: paneID)
             }
         }
         pending = work
         DispatchQueue.main.asyncAfter(deadline: .now() + NSEvent.doubleClickInterval + 0.1, execute: work)
+    }
+
+    /// The files of this pane are what the user is in: it is the active one and has the keyboard, in the key window (an e2e app's windows
+    /// need not be key), and nothing is being typed.
+    private static func filesHaveTheKeyboard(_ ctx: CommandContext) -> Bool {
+        ctx.paneID == ctx.model.activeTab.activePaneID && ctx.keyboardIsInPane && !ctx.isEditingText
+            && (ctx.window.window?.isKeyWindow == true || AppServices.shared.environment.isE2E)
     }
 
     private func nameURL(under event: NSEvent, in window: NSWindow) -> URL? {

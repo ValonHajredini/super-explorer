@@ -24,13 +24,20 @@ final class IconViewController: NSViewController, NSCollectionViewDataSource, NS
     private let flow = NSCollectionViewFlowLayout()
     private let message = NSTextField(labelWithString: "")
     private var entries: [FileEntry] = []
-    private var indexByURL: [URL: Int] = [:]
+    private var indexByURL = EntryIndex([])
+    private var counts = GridSummary.Counts([])
+    /// How often the tiles were made anew, and how many were shown anew in place (tests).
+    private var gridReloads = 0
+    private var tileRefreshes = 0
     private var applyingModel = false
     private var loop: ObservationLoop?
     private var metrics = IconViewPreferences.shared.metrics
     private var childWatcher: ChildFolderWatcher?
     private var watchedFolder: URL?
+    private var appliedFolder: URL?
     private var lastModelSelection: [URL] = []
+    /// The model selected something new that is not listed yet, or not scrolled to.
+    private var bringsSelectionIntoSight = false
     /// The selection as the user (not the model) last left it, and the two ends of the range ⇧ extends: where a plain click or
     /// ⌘-click landed (anchor) and where the range currently ends (focus).
     private var lastPushedSelection: [URL] = []
@@ -51,6 +58,21 @@ final class IconViewController: NSViewController, NSCollectionViewDataSource, NS
     private var sort = SortSpec.default
     /// Back / Forward bring a folder back where it was left (N1); every other folder starts at the top.
     private var restoration = ScrollRestoration()
+    /// That first scroll, while the grid has no room: a view made anew (another view was chosen, a search ended) is filled before it is laid out.
+    private var waitingScroll: ScrollRestoration.Pending?
+    /// How the tiles flow. Other columns (a terminal opens beside the pane, the preview, the window) or another icon size put every tile elsewhere.
+    private struct Flow: Equatable {
+        var columns: Int
+        var cellHeight: CGFloat
+    }
+    private var flowSeen: Flow?
+    /// The first selected tile, and could the user see it when they last scrolled or selected (with the tiles flowing like `flowSeen`)?
+    private var firstSelected: Int?
+    private var selectionIsInSight = false
+    /// The tiles have just flowed, and the grid looks once more where it stands when the layout is over.
+    private var looksAgain = false
+    /// The name that is being edited, once the grid has taken its tile away: a field of its own at the same place in the grid (X28).
+    private var tilelessName: (field: TileNameField, url: URL)?
 
     var focusTarget: NSView { collectionView }
 
@@ -94,6 +116,7 @@ final class IconViewController: NSViewController, NSCollectionViewDataSource, NS
         collectionView.typeSelectEntries = { [weak self] in self?.entries ?? [] }  // X14
         collectionView.onTypeSelect = { [weak self] index in self?.typeSelect(index) }
         collectionView.touchesFile = { [weak self] path, band in self?.band(band, touches: path.item) ?? true }  // MS1
+        collectionView.onNameLosesTile = { [weak self] tile in self?.nameLosesTile(tile) }
         collectionView.dragDrop = GridDragDrop(collectionView: collectionView, context: context) { [weak self] in self?.entries ?? [] }  // D1
 
         scrollView.documentView = collectionView
@@ -142,7 +165,7 @@ final class IconViewController: NSViewController, NSCollectionViewDataSource, NS
 
     override func viewDidAppear() {
         super.viewDidAppear()
-        if context.isActivePane { view.window?.makeFirstResponder(collectionView) }  // only the active pane's view: another pane of a split tab never takes the keyboard (SP1)
+        context.giveKeyboard(to: collectionView)
         IconViewProbe.current = self
         if let window = view.window {
             observers.removeAll()
@@ -187,14 +210,31 @@ final class IconViewController: NSViewController, NSCollectionViewDataSource, NS
         }
 
         var reloaded = false
-        if newEntries != entries {
+        let sameFolder = pane.path == appliedFolder
+        let couldSee = selectionIsInSight && sameFolder && selection == lastModelSelection
+        if !sameFolder { waitingScroll = nil }  // it was the folder's before
+        appliedFolder = pane.path
+        // The same files in the same order, and one was written to (an agent at work beside the icons): its own tile follows, in place. All of them
+        // used to be made anew each time (X28). In a tab nobody sees they are made when it comes forward.
+        let written = sameFolder && view.window?.isShown == true ? ListDiff.between(entries, newEntries, maxStretch: 0)?.changed : nil
+        if let written, !written.isEmpty {
             entries = newEntries
-            indexByURL = Dictionary(uniqueKeysWithValues: entries.enumerated().map { ($1.url, $0) })
-            let renaming = isRenamingHere ? InlineRename.suspend() : nil  // a rename in progress survives the reload (F1)
+            counts = GridSummary.Counts(entries)
+            for index in written {
+                guard let item = collectionView.item(at: IndexPath(item: index, section: 0)) as? IconItem else { continue }  // out of sight
+                item.refresh(with: entries[index])
+                tileRefreshes += 1
+            }
+        } else if newEntries != entries {
+            entries = newEntries
+            indexByURL = paneEntries.index
+            counts = GridSummary.Counts(entries)
+            gridReloads += 1
+            let renaming = InlineRename.suspend(in: collectionView)  // a rename in progress survives the reload (F1)
             collectionView.reloadData()
             if let renaming {
                 collectionView.layoutSubtreeIfNeeded()
-                InlineRename.resume(renaming, on: nameField(for: renaming.url))
+                goOnRenaming(renaming)
             }
             reloaded = true
         }
@@ -204,23 +244,39 @@ final class IconViewController: NSViewController, NSCollectionViewDataSource, NS
         switch loadState {
         case .failed: summary = nil
         case .loading where newEntries.isEmpty: summary = nil
-        default: summary = GridSummary.text(entries: entries, groups: IconViewSeams.groupCount?(pane) ?? 0)
+        default: summary = GridSummary.text(counts, groups: IconViewSeams.groupCount?(pane) ?? 0)
         }
         sectionTitle = entries.isEmpty ? nil : String(localized: "Folders and files")
         if let header { fill(header) }
 
-        // the items the model selects → the grid (scrolling the first one into view when the model, not the user, moved it)
+        // the items the model selects → the grid. What was not selected before is brought into sight as soon as it is listed (a new folder, a
+        // paste): not what the user picked here, and not when a file of the selection only went away while they had scrolled elsewhere (X28)
         let wanted = Set(selection.compactMap { indexByURL[$0] }.map { IndexPath(item: $0, section: 0) })
-        let modelMoved = selection != lastModelSelection
-        if reloaded || wanted != collectionView.selectionIndexPaths {
-            let userAlreadyThere = wanted == collectionView.selectionIndexPaths
-            collectionView.selectionIndexPaths = wanted
-            if modelMoved, !userAlreadyThere, !restoration.isPending, let first = wanted.min() {
-                collectionView.scrollToItems(at: [first], scrollPosition: .nearestVerticalEdge)
-            }
+        let first = wanted.min()
+        if selection != lastModelSelection {
+            let isNew = first.map { !lastModelSelection.contains(entries[$0.item].url) } ?? !selection.isEmpty
+            bringsSelectionIntoSight = isNew && wanted != collectionView.selectionIndexPaths
+        }
+        if reloaded || wanted != collectionView.selectionIndexPaths { collectionView.selectionIndexPaths = wanted }
+        if bringsSelectionIntoSight, let first {
+            bringsSelectionIntoSight = false
+            if !restoration.isPending { bringIntoSight(first.item) }
+        } else if reloaded, couldSee, let first, first.item != firstSelected, !restoration.isPending {
+            bringIntoSight(first.item)  // files came or went before it, and it is on another row
         }
         lastModelSelection = selection
-        if let step = restoration.settle(rowsAreIn: loadState != .loading || !newEntries.isEmpty) { applyScroll(step) }
+        firstSelected = first?.item
+        if let step = restoration.settle(rowsAreIn: loadState != .loading || !newEntries.isEmpty) {
+            if currentFlow == nil {
+                waitingScroll = step
+                flowSeen = nil  // whatever columns the grid gets: that is when it is scrolled
+            } else {
+                waitingScroll = nil
+                applyScroll(step)
+            }
+        }
+        tilesMayHaveFlowed()  // the icon size
+        lookWhatIsInSight()
 
         switch loadState {
         case .failed(let text, _):
@@ -243,7 +299,9 @@ final class IconViewController: NSViewController, NSCollectionViewDataSource, NS
     /// keeps it with the history entry as the pane leaves the folder). An anchor, not a bare offset: the folder may have gained
     /// or lost items, or tiles a different size, by the time Back brings it again.
     func saveScrollState() -> ScrollState? {
-        guard !entries.isEmpty else { return nil }
+        guard watchedFolder == context.pane.path else { return nil }
+        if case .state(let saved) = waitingScroll { return saved }  // never got to where it was left
+        guard !entries.isEmpty, currentFlow != nil else { return nil }
         let clip = scrollView.contentView
         let top = visibleTop
         let seen = NSRect(x: 0, y: top, width: collectionView.bounds.width, height: max(1, clip.bounds.height - scrollView.contentInsets.top))
@@ -262,9 +320,7 @@ final class IconViewController: NSViewController, NSCollectionViewDataSource, NS
         switch step {
         case .top:
             scrollTo(originY: -insetTop)
-            if let first = collectionView.selectionIndexPaths.min() {  // Up: the folder we came from
-                collectionView.scrollToItems(at: [first], scrollPosition: .nearestVerticalEdge)
-            }
+            if let first = collectionView.selectionIndexPaths.min() { bringIntoSight(first.item) }  // Up: the folder we came from
         case .state(let saved):
             var originY = saved.y
             if let anchor = saved.anchor, let index = indexByURL[anchor],
@@ -281,6 +337,70 @@ final class IconViewController: NSViewController, NSCollectionViewDataSource, NS
         let maxY = max(-scrollView.contentInsets.top, collectionView.frame.height + scrollView.contentInsets.bottom - clip.bounds.height)
         clip.scroll(to: NSPoint(x: clip.bounds.origin.x, y: min(max(originY, -scrollView.contentInsets.top), maxY)))
         scrollView.reflectScrolledClipView(clip)
+    }
+
+    /// Scroll no further than it takes to see the whole tile at `index`. Not `scrollToItems(at:scrollPosition: .nearestVerticalEdge)`: on
+    /// macOS 27.2 it does nothing at all (measured; `.bottom` and `.centeredVertically` do scroll), so the name that was typed, a new
+    /// folder, a paste and the folder ⌘↑ comes from were selected out of sight, and a new folder's name never opened (X28).
+    private func bringIntoSight(_ index: Int) {
+        collectionView.layoutSubtreeIfNeeded()  // the tiles of a grid that was just reloaded have no frames until it is laid out
+        guard index >= 0, index < entries.count, let tile = flow.layoutAttributesForItem(at: IndexPath(item: index, section: 0))?.frame,
+            let first = flow.layoutAttributesForItem(at: IndexPath(item: 0, section: 0))?.frame
+        else { return }
+        let bottom = scrollView.contentView.bounds.maxY - scrollView.contentInsets.bottom
+        guard let top = GridScroll.top(
+            toShow: (tile.minY, tile.maxY), seen: (visibleTop, bottom), margin: flow.minimumLineSpacing / 2, isFirstRow: tile.minY < first.maxY)
+        else { return }
+        scrollTo(originY: top - scrollView.contentInsets.top)
+        collectionView.layoutSubtreeIfNeeded()  // the tile is there when this returns: its name may be about to be edited
+    }
+
+    // MARK: the selected tile stays in sight
+
+    /// `nil` while the grid has no room for a tile: it is not laid out yet, or its insets are wider than the pane for a moment (X24).
+    private var currentFlow: Flow? {
+        let clip = scrollView.contentView.bounds, insets = scrollView.contentInsets
+        guard clip.width - insets.left - insets.right >= metrics.cellWidth, clip.height - insets.top - insets.bottom > 0 else { return nil }
+        let columns = metrics.columnCount(
+            forWidth: collectionView.bounds.width, spacing: flow.minimumInteritemSpacing, inset: flow.sectionInset.left)
+        return Flow(columns: columns, cellHeight: flow.itemSize.height)
+    }
+
+    /// The tiles have moved to other rows, and the one the user had selected and was looking at would be somewhere else: go along with it (X28).
+    /// The first time round, the scroll that waited for the grid to have its size.
+    private func tilesMayHaveFlowed() {
+        guard let now = currentFlow, now != flowSeen else { return }
+        flowSeen = now
+        guard waitingScroll != nil || selectionIsInSight else { return }
+        goAlong()
+        // Once more when the layout is over: the insets come in a second round of it, and with them the columns the grid keeps.
+        guard !looksAgain else { return }
+        looksAgain = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            looksAgain = false
+            goAlong()
+            waitingScroll = nil
+            lookWhatIsInSight()
+        }
+    }
+
+    private func goAlong() {
+        if let waitingScroll { applyScroll(waitingScroll) } else if let firstSelected { bringIntoSight(firstSelected) }
+    }
+
+    /// Called for every step of a scroll, so it asks for one tile only — and not while the tiles are on the move: then what was seen before counts.
+    private func lookWhatIsInSight() {
+        guard !looksAgain, let flowSeen, flowSeen == currentFlow else { return }
+        guard let firstSelected, firstSelected < entries.count,
+            let tile = flow.layoutAttributesForItem(at: IndexPath(item: firstSelected, section: 0))?.frame
+        else {
+            selectionIsInSight = false
+            return
+        }
+        // while the pane is put into another place of the split, the layout answers with empty frames
+        guard tile.height > 0 else { return }
+        selectionIsInSight = tile.midY > visibleTop && tile.midY < scrollView.contentView.bounds.maxY - scrollView.contentInsets.bottom
     }
 
     // MARK: the grid never sits sideways
@@ -306,7 +426,10 @@ final class IconViewController: NSViewController, NSCollectionViewDataSource, NS
         ] {
             axisObservers.add(
                 center.addObserver(forName: name, object: object, queue: .main) { [weak self] _ in
-                    MainActor.assumeIsolated { self?.axisMayHaveMoved() }
+                    MainActor.assumeIsolated {
+                        self?.axisMayHaveMoved()
+                        self?.lookWhatIsInSight()
+                    }
                 })
         }
         insetsObservation = scrollView.observe(\.contentInsets) { [weak self] _, _ in
@@ -317,6 +440,8 @@ final class IconViewController: NSViewController, NSCollectionViewDataSource, NS
     override func viewDidLayout() {
         super.viewDidLayout()
         axisMayHaveMoved()
+        tilesMayHaveFlowed()
+        placeTilelessName()
     }
 
     /// `nil` while the insets leave the grid no room at all (the impossible moment itself: nothing to put right yet).
@@ -373,8 +498,12 @@ final class IconViewController: NSViewController, NSCollectionViewDataSource, NS
 
     private func recount(names: Set<String>?) {
         // something happened directly inside these folders: a custom icon may have been set or removed (an `Icon\r` file in it)
-        for name in names ?? [] { BakedIcons.shared.invalidate(path: (watchedFolder ?? context.pane.path).appendingPathComponent(name).path) }
-        if let names { FolderIcons.shared.childrenChanged(in: watchedFolder ?? context.pane.path, names: names) }  // X16: a paper sheet comes or goes
+        if let names {
+            let folder = watchedFolder ?? context.pane.path
+            let prefix = folder.path == "/" ? "/" : folder.path + "/"
+            for name in names { BakedIcons.shared.invalidate(path: prefix + name) }  // (not through a `URL`: that asks the disk about every name)
+            FolderIcons.shared.childrenChanged(in: folder, names: names)  // X16: a paper sheet comes or goes
+        }
         for case let item as IconItem in collectionView.visibleItems() {
             guard let entry = item.entry, entry.isDirectoryOnDisk else { continue }
             guard names == nil || names?.contains(entry.name) == true else { continue }
@@ -470,7 +599,6 @@ final class IconViewController: NSViewController, NSCollectionViewDataSource, NS
         pushSelection()
         anchorURL = anchor
         focusURL = entries[index].url
-        collectionView.scrollToItems(at: [IndexPath(item: index, section: 0)], scrollPosition: .nearestVerticalEdge)
     }
 
     /// Typing a name (X14): the item it picks is the only one selected — through the model, like a click — becomes the ⇧ anchor
@@ -480,7 +608,7 @@ final class IconViewController: NSViewController, NSCollectionViewDataSource, NS
         let path = IndexPath(item: index, section: 0)
         collectionView.selectionIndexPaths = [path]
         pushSelection()
-        collectionView.scrollToItems(at: [path], scrollPosition: .nearestVerticalEdge)
+        bringIntoSight(index)
     }
 
     private func extendSelection(_ direction: GridSelection.Direction) {
@@ -488,15 +616,49 @@ final class IconViewController: NSViewController, NSCollectionViewDataSource, NS
         let focus = focusURL.flatMap { indexByURL[$0] } ?? collectionView.selectionIndexPaths.max()?.item ?? 0
         let columns = metrics.columnCount(
             forWidth: collectionView.bounds.width, spacing: flow.minimumInteritemSpacing, inset: flow.sectionInset.left)
-        selectRange(to: GridSelection.move(focus, direction, count: entries.count, columns: columns))
+        let index = GridSelection.move(focus, direction, count: entries.count, columns: columns)
+        selectRange(to: index)
+        bringIntoSight(index)  // (a ⇧-click never scrolls: its tile is under the pointer)
     }
 
     // MARK: rename in place (F1's seam)
 
-    /// Is the name being edited one of this grid's? (`InlineRename` has one session for the whole app.)
-    private var isRenamingHere: Bool {
-        guard InlineRename.current != nil, let editor = view.window?.firstResponder as? NSView else { return false }
-        return editor.isDescendant(of: collectionView)
+    /// The grid takes the tile away whose name is being edited: the user has scrolled on to look something up, or the pane got wider and the
+    /// tiles flowed into other columns. The editing goes on, as in the other views: it used to save the half typed name, and the rest of the
+    /// letters and Return went to another file (X28).
+    private func nameLosesTile(_ tile: IconItemView) {
+        guard let renaming = InlineRename.suspend(in: tile) else { return }
+        DispatchQueue.main.async { [weak self] in  // the grid is in the middle of its layout
+            guard let self, view.window != nil else { return InlineRename.leave(renaming) }
+            goOnRenaming(renaming)
+        }
+    }
+
+    /// In the tile that shows the file now, else (it is out of sight) in a field of its own where that tile would be.
+    private func goOnRenaming(_ renaming: InlineRename.Suspended) {
+        tilelessName?.field.removeFromSuperview()
+        tilelessName = nil
+        let url = renaming.url.fileNormalized
+        if let field = nameField(for: url), field.window != nil { return InlineRename.resume(renaming, on: field) }
+        guard indexByURL[url] != nil else { return InlineRename.resume(renaming, on: nil) }  // the file is gone
+        let field = TileNameField(wrappingLabelWithString: "")
+        field.font = IconItemView.nameFont
+        field.alignment = .center
+        field.onEditingEnded = { [weak self, weak field] in
+            field?.removeFromSuperview()
+            if let self, tilelessName?.field === field { tilelessName = nil }
+        }
+        tilelessName = (field, url)
+        collectionView.addSubview(field)
+        placeTilelessName()
+        InlineRename.resume(renaming, on: field)
+    }
+
+    private func placeTilelessName() {
+        guard let (field, url) = tilelessName, let index = indexByURL[url],
+            let cell = flow.layoutAttributesForItem(at: IndexPath(item: index, section: 0))?.frame, cell.height > 0
+        else { return }
+        field.frame = IconItemView.nameFrame(of: entries[index].name, inCell: cell, metrics: metrics)
     }
 
     /// The label that shows `url`'s name, if its tile is on screen.
@@ -512,9 +674,13 @@ final class IconViewController: NSViewController, NSCollectionViewDataSource, NS
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in self?.beginRename(url, attemptsLeft: attemptsLeft - 1) }
             return
         }
-        collectionView.scrollToItems(at: [IndexPath(item: index, section: 0)], scrollPosition: .nearestVerticalEdge)
-        collectionView.layoutSubtreeIfNeeded()
-        guard let field = nameField(for: url) else { return }
+        bringIntoSight(index)
+        guard let field = nameField(for: url) else {
+            // its tile comes with the next layout
+            guard attemptsLeft > 0 else { return }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in self?.beginRename(url, attemptsLeft: attemptsLeft - 1) }
+            return
+        }
         InlineRename.begin(field: field, entry: entries[index], restoreFocus: collectionView, context: context)
     }
 
@@ -577,7 +743,7 @@ final class IconViewController: NSViewController, NSCollectionViewDataSource, NS
             "scrollY": clip.bounds.origin.y, "insetTop": scrollView.contentInsets.top, "insetBottom": scrollView.contentInsets.bottom, "contentHeight": collectionView.frame.height, "viewportHeight": clip.bounds.height,
             "tiles": tiles, "countsPerformed": FolderItemCounts.shared.countsPerformed, "iconBakes": BakedIcons.shared.bakes + FolderIcons.shared.arrivals,  // X16: a real folder's icon is read by Quick Look now
             "summary": summary ?? "", "sortTitle": GridSort.title(for: sort), "sectionTitle": sectionTitle ?? "",
-            "headerShown": header?.window != nil,
+            "headerShown": header?.window != nil, "reloads": gridReloads, "refreshes": tileRefreshes,
             "bench": bench?.json ?? [:] as [String: Any],
         ]
     }

@@ -44,6 +44,9 @@ final class ListViewController: NSViewController, NSTableViewDataSource, NSTable
     private(set) var reloads = 0
     /// Back / Forward bring a folder back where it was left (N1); every other folder starts at the top.
     var restoration = ScrollRestoration()
+    /// That first scroll, while the list has no room yet (`applyWaitingScroll`).
+    var waitingScroll: ScrollRestoration.Pending?
+    var waitingScrollEnds = false
 
     var focusTarget: NSView { table }
 
@@ -181,11 +184,12 @@ final class ListViewController: NSViewController, NSTableViewDataSource, NSTable
     override func viewDidLayout() {
         super.viewDidLayout()
         fitFiller()  // the window was resized
+        applyWaitingScroll()
     }
 
     override func viewDidAppear() {
         super.viewDidAppear()
-        if context.isActivePane { view.window?.makeFirstResponder(table) }  // only the active pane's view: another pane of a split tab never takes the keyboard (SP1)
+        context.giveKeyboard(to: table)
     }
 
     // MARK: model → table
@@ -201,6 +205,7 @@ final class ListViewController: NSViewController, NSTableViewDataSource, NSTable
         defer { applyingModel = false }
 
         restoration.folderChanged(to: pane.path, remembered: pane.rememberedScroll, viewMode: "list")
+        if appliedPath != pane.path { waitingScroll = nil }  // it was the folder's before
         if newEntries != entries {
             updateRows(to: newEntries, in: pane.path)
             visibleRowsMayHaveChanged()
@@ -210,7 +215,10 @@ final class ListViewController: NSViewController, NSTableViewDataSource, NSTable
         syncLayout(to: wantedLayout)
         syncSortDescriptor(to: pane.sort)
         syncSelection(to: selection, anchor: pane.anchor)
-        if let step = restoration.settle(rowsAreIn: loadState != .loading || !newEntries.isEmpty) { applyScroll(step) }
+        if let step = restoration.settle(rowsAreIn: loadState != .loading || !newEntries.isEmpty) {
+            waitingScroll = hasRoom ? nil : step
+            applyScroll(step)
+        }
 
         switch loadState {
         case .failed(let text, _):
@@ -269,8 +277,11 @@ final class ListViewController: NSViewController, NSTableViewDataSource, NSTable
 
     private func syncSelection(to selection: [URL], anchor: URL?) {
         if !needsSelectionRestore, selection == lastPushedURLs { return }
-        needsSelectionRestore = false
         let wanted = rows(of: selection)
+        // What the folder does not list yet is selected when it comes: a file that was just renamed (the pane knows the new name before the
+        // listing does) had no highlight any more, and ↓ went to the top of the list (X28). Until then the rows stay as they are.
+        needsSelectionRestore = wanted.count < selection.count
+        if wanted.isEmpty, !selection.isEmpty { return }
         lastPushedURLs = selection
         lastPushedRows = wanted
         anchorRow = anchor.flatMap { row(of: $0) } ?? wanted.last

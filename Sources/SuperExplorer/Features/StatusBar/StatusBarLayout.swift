@@ -84,6 +84,7 @@ struct StatusBarLayout: View {
             rightRegion(right, wording(.full, .short)).fixedSize().measure(.rightShort, in: $measured)
             rightRegion(right, wording(.full, .hidden)).fixedSize().measure(.rightHidden, in: $measured)
         }
+        .environment(\.statusIsMeasured, true)
         .opacity(0)
         .allowsHitTesting(false)
         .accessibilityHidden(true)

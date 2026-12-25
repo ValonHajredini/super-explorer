@@ -31,6 +31,16 @@ public enum NameFitting {
 public enum GridSelection {
     public enum Direction: Sendable { case left, right, up, down }
 
+    /// The tile an arrow key selects when nothing is selected, as Finder does: the first for → and ↓, the last for ← and ↑.
+    /// `nil` in an empty folder.
+    public static func start(_ direction: Direction, count: Int) -> Int? {
+        guard count > 0 else { return nil }
+        switch direction {
+        case .right, .down: return 0
+        case .left, .up: return count - 1
+        }
+    }
+
     /// Where an arrow key moves from `index` in a grid of `count` tiles laid out `columns` per row, in reading order.
     /// Stays put at an edge; ↓ from a row above a shorter last row lands on the last tile (as Finder does).
     public static func move(_ index: Int, _ direction: Direction, count: Int, columns: Int) -> Int {

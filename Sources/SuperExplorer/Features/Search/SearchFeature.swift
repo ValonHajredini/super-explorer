@@ -236,9 +236,13 @@ final class SearchFieldBinder: NSObject, NSSearchFieldDelegate, NSMenuDelegate {
         item.label = String(localized: "Search")
         item.paletteLabel = String(localized: "Search")
         item.toolTip = String(localized: "Search this folder and the folders in it (⌘F)")
+        // our own field, set up like the one the item makes by itself (it differs in these two)
+        let field = ToolbarSearchField()
+        field.alignment = .natural
+        field.cell?.isScrollable = true
+        item.searchField = field
         item.preferredWidthForSearchField = 240
         item.resignsFirstResponderWithCancel = false
-        let field = item.searchField
         field.delegate = self
         field.target = self
         field.action = #selector(fieldAction(_:))
@@ -291,30 +295,9 @@ final class SearchFieldBinder: NSObject, NSSearchFieldDelegate, NSMenuDelegate {
         {
             paneID = files
         }
-        let wasSearching = context.model.pane(paneID)?.isSearching == true
+        // Emptying the field (⌫ over the last letter) ends the search, and the folder's list comes back. The user is still typing here
+        // (Finder keeps the field), so the list leaves the keyboard where it is (`PaneContext.giveKeyboard`).
         context.search.setQuery(field.stringValue, in: paneID)
-        // Emptying the field (⌫ over the last letter) ends the search and the folder's list comes back — and a list takes the
-        // keyboard when it appears. The user is still typing here (Finder keeps the field), so the keyboard stays in the field.
-        if wasSearching, field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, field.currentEditor() != nil {
-            keepKeyboardInField()
-        }
-    }
-
-    /// Takes the keyboard back for the field while the pane swaps the results for its list (that takes a display pass or two).
-    private func keepKeyboardInField() {
-        Task { @MainActor [weak self] in
-            for _ in 0..<12 {
-                try? await Task.sleep(for: .milliseconds(16))
-                guard let self, let field = self.field, let window = field.window else { return }
-                guard field.currentEditor() == nil else { continue }
-                // only from the list that just appeared: a click somewhere else meanwhile is the user's choice
-                guard window.firstResponder is NSTableView || window.firstResponder is NSCollectionView || window.firstResponder === window
-                else { return }
-                window.makeFirstResponder(field)
-                let end = (field.stringValue as NSString).length
-                field.currentEditor()?.selectedRange = NSRange(location: end, length: 0)
-            }
-        }
     }
 
     @objc private func pickScope(_ sender: NSMenuItem) {

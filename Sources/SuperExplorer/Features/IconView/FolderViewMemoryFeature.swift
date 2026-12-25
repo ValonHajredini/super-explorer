@@ -73,7 +73,7 @@ final class FolderViewMemoryController: NSViewController {
                     context.registry.view(for: wanted)?.isPlaceholder == false
                 {
                     seen[pane.id] = (pane.path, wanted)
-                    context.model.setViewMode(pane.id, wanted)
+                    context.model.setViewMode(pane.id, wanted, remembered: true)
                     continue
                 }
             } else if before?.mode != pane.viewMode {

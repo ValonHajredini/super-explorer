@@ -57,11 +57,27 @@ struct TerminalActivityE2ETests {
         stty sane
         """#
 
+    /// A dev server (X28): it builds for two seconds, waits for requests — one comes when a file `request` appears in its folder and is a
+    /// line in its log —, and builds for four seconds when a file `rebuild` appears.
+    static let server = #"""
+        build() { for i in {1..$1}; do printf '.'; sleep 0.1; done; }
+        build 20
+        printf '\nlistening on 4200\n'
+        while true; do
+          [[ -f request ]] && { rm request; printf 'GET / 200\n'; }
+          [[ -f rebuild ]] && { rm rebuild; build 40; printf '\nbuilt again\n'; }
+          [[ -f stop ]] && { rm stop; break; }
+          sleep 0.25
+        done
+        printf 'server stopped\n'
+        """#
+
     static func makeHome() throws -> Fixture {
         try Fixture.makeHome([
             ".zshrc": .file(T.zshrc + "\n"),
             "tools/agent.zsh": .file(agent + "\n"),
             "tools/quiet.zsh": .file(quiet + "\n"),
+            "tools/server.zsh": .file(server + "\n"),
             "Projects/mybenpapi/README.md": "# mybenpapi",
             "Projects/mybenpapi/Sources/main.swift": "print(1)",
             "Documents/notes.txt": "notes",
@@ -232,6 +248,7 @@ struct TerminalActivityE2ETests {
             try await T.waitForPrompt(app, "mybenpapi")
             #expect(try await app.state().feature("terminalSetups")["items"].array.isEmpty, "no setup is saved: there is no chip to say anything")
             try await Self.startAgent(app)
+            try await app.waitUntil("the tab has heard that it rests") { Self.tab($0, 0)["activity"].string == "idle" }  // (0.15 s after the terminal)
             try await Self.holds(app, for: 2, "an agent resting at its prompt leaves its tab plain") { state in
                 Self.tab(state, 0)["activity"].string == "idle" && Self.tab(state, 0)["spinner"].bool == false && Self.tab(state, 0)["tint"].string == ""
             }
@@ -306,6 +323,44 @@ struct TerminalActivityE2ETests {
             try await app.click(identifier: "tab:0")
             try await app.waitUntil("the setup's tab shows") { $0.windows[0].tabs[0].isActive }
             try await app.waitUntil("seen") { Self.chip($0)["tint"].string == "" && Self.item($0)["activity"].string == "idle" }
+        }
+    }
+
+    @Test("A dev server spins while it builds and rests while it waits for requests, in the chip and in its tab; a rebuild spins again")
+    func aDevServerThatWaits() async throws {
+        let home = try Self.makeHome()
+        defer { home.delete() }
+        let project = "Projects/mybenpapi"
+        try await SuperExplorerApp.withApp(startPath: home.path(project), home: home.path, env: T.env) { app in
+            _ = try await Self.arrange(app)
+            try await T.run(app, "zsh ~/tools/server.zsh")
+            try await app.waitUntil("it spins while it builds") { Self.chip($0)["spinner"].bool == true && Self.tab($0, 0)["spinner"].bool == true }
+            try await Self.waitForText(app, "listening on 4200")
+            try await app.waitUntil(timeout: 16, "it rests: no spinner, and nothing to announce") { state in
+                Self.chip(state)["spinner"].bool == false && Self.chip(state)["tint"].string == "" && Self.item(state)["activity"].string == "idle"
+                    && Self.tab(state, 0)["spinner"].bool == false && Self.tab(state, 0)["tint"].string == ""
+            }
+            // …but it runs: closing its terminal still asks first
+            #expect(Self.shell(try await app.state())["busy"].string?.contains("server.zsh") == true)
+            try await SplitViewTests.shot(app, "X28-server-at-rest")
+
+            // a request is a line in its log, not work
+            try home.write("\(project)/request", "x")
+            try await Self.waitForText(app, "GET / 200")
+            try await Self.holds(app, for: 3, "a request does not wake the spinner") { state in
+                Self.chip(state)["spinner"].bool == false && Self.tab(state, 0)["spinner"].bool == false
+            }
+
+            try home.write("\(project)/rebuild", "x")
+            try await app.waitUntil(timeout: 8, "it spins while it builds again") { Self.chip($0)["spinner"].bool == true && Self.tab($0, 0)["spinner"].bool == true }
+            try await Self.waitForText(app, "built again")
+            try await app.waitUntil(timeout: 16, "and rests again") { Self.chip($0)["spinner"].bool == false && Self.tab($0, 0)["spinner"].bool == false }
+
+            // it ends while another tab is in front: that is worth a green chip, however quiet it was
+            try await app.key("cmd+t")
+            try await app.waitUntil("a second tab showing") { $0.windows[0].tabs.count == 2 && $0.windows[0].tabs[1].isActive }
+            try home.write("\(project)/stop", "x")
+            try await app.waitUntil(timeout: 10, "green when it ended") { Self.chip($0)["tint"].string == "green" && Self.chip($0)["spinner"].bool == false }
         }
     }
 

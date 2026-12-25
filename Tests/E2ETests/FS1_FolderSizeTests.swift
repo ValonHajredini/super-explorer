@@ -399,6 +399,46 @@ struct FS1_FolderSizeTests {
 
     // MARK: leaving, split panes, links and folders nobody may open
 
+    /// (`NSWindow.isVisible` is true for a tab behind another one, so for a long time each of a dozen tabs kept its project measured, X28.)
+    @Test("a tab in the background has nothing measured and nothing watched; when it comes back it has the new size")
+    func aTabInTheBackgroundRests() async throws {
+        let fx = try Self.makeFixture()
+        defer { fx.delete() }
+        try await SuperExplorerApp.withApp(startPath: fx.path("Documents")) { app in
+            func waitFor(_ roots: [String], _ why: String) async throws {
+                try await app.waitUntil(why) { $0.feature("folder-size")["watch"]["roots"].strings == roots }
+            }
+            let documents = fx.path("Documents"), photos = fx.path("Photos")
+            try await Self.waitCard(app, "Documents is measured") { Self.matches($0["size"].string, "500", "KB") }
+            try await waitFor([documents], "Documents is watched")
+
+            // another tab in front, on another folder
+            try await app.key("cmd+t")
+            try await app.waitUntil("a second tab") { $0.tabCount == 2 }
+            try await app.key("cmd+up")
+            try await app.waitUntil("the folder above") { $0.pane.path == fx.path && $0.pane.visibleNames.contains("Photos") }
+            try await app.doubleClick(identifier: Self.row(fx, "Photos"))
+            try await app.waitUntil("inside Photos") { $0.pane.path == photos }
+            try await Self.waitCard(app, "Photos is measured") { Self.matches($0["size"].string, "2", "MB") }
+            try await waitFor([photos], "only the folder of the tab in front is watched")
+
+            // a build writes in the project of the tab behind: nobody measures it
+            let before = try await Self.state(app)["walks"]["started"].int ?? -1
+            for i in 0..<8 {
+                try fx.write("Documents/sub/out-\(i).bin", String(repeating: "x", count: 100_000))
+                try await Task.sleep(for: .milliseconds(300))
+            }
+            try await Task.sleep(for: .seconds(2))
+            #expect(try await Self.state(app)["walks"]["started"].int == before, "the folder of a tab in the background is measured")
+            #expect(try await Self.state(app)["watch"]["roots"].strings == [photos])
+
+            // back to it: 500 KB and eight new files
+            try await app.key("ctrl+tab")
+            try await waitFor([documents], "Documents is watched again")
+            try await Self.waitCard(app, "its size is the new one") { Self.matches($0["size"].string, "1.3", "MB") }
+        }
+    }
+
     @Test("closing one of two panes on the same folder keeps the walks; leaving the folder cancels them")
     func leavingCancels() async throws {
         var extra: [String: Fixture.Node] = ["Plain/readme.txt": "x"]

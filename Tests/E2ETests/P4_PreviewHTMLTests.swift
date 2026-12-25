@@ -190,7 +190,8 @@ struct P4_PreviewHTMLTests {
         defer { fx.delete() }
         try await SuperExplorerApp.withApp(startPath: fx.path) { app in
             try await Self.select(app, fx, "report.html")
-            try await app.waitUntil("the page's files were served") { Self.served($0).count == 3 }
+            // (the title comes from the web process a moment after the last file was served)
+            try await app.waitUntil("the page's files were served") { Self.served($0).count == 3 && P4.renderer($0)["title"].string?.isEmpty == false }
             var state = try await app.state()
             var r = P4.renderer(state)
             #expect(r["title"].string == "Quarterly report", "the page's own <title>: it was parsed by the web view")
@@ -243,8 +244,7 @@ struct P4_PreviewHTMLTests {
 
             // another page starts on Rendered again; .htm is HTML too
             try await Self.select(app, fx, "old.htm")
-            state = try await app.state()
-            #expect(P4.renderer(state)["mode"].string == "rendered" && P4.renderer(state)["title"].string == "Old page")
+            try await app.waitUntil("the old page is drawn") { P4.renderer($0)["mode"].string == "rendered" && P4.renderer($0)["title"].string == "Old page" }
             // what is not HTML keeps its own preview
             try await app.click(identifier: P4.entry(fx, "drawing.svg"))
             try await app.waitUntil("an SVG is a picture") { P4.preview($0)["title"].string == "drawing.svg" && P4.preview($0)["renderer"].string == "preview.image" }

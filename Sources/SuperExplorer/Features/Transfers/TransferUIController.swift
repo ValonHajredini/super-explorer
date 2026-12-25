@@ -1,4 +1,5 @@
 import AppKit
+import SuperExplorerCore
 
 /// Takes the transfers popover down when no transfer is left to show.
 ///

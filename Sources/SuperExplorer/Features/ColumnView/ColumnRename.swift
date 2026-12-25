@@ -9,12 +9,14 @@ extension ColumnViewController: RenameableContent {
     func beginRename(_ url: URL) { beginRename(url.fileNormalized, attemptsLeft: 40) }
 
     private func beginRename(_ url: URL, attemptsLeft: Int) {
-        guard let place = self.place(of: url) else {
-            // the item was only just made and the listing is still catching up
+        // the item was only just made: the listing is still catching up, or the browser has not selected it yet. When it does (it is given
+        // half a second) it takes the keyboard for its column, which would end the editing before a letter is typed
+        guard showsThePane || attemptsLeft <= 30, let place = self.place(of: url) else {
             guard attemptsLeft > 0 else { return }
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in self?.beginRename(url, attemptsLeft: attemptsLeft - 1) }
             return
         }
+        guard context.mayEditName(of: url) else { return }  // the user went on while the item was not listed yet
         browser.scrollRowToVisible(place.row, inColumn: place.column)
         guard let table = columnTable(place.column) else { return }
         let field = NSTextField(string: place.entry.name)
@@ -24,7 +26,7 @@ extension ColumnViewController: RenameableContent {
         renameField = field
 
         let entry = place.entry
-        let draft = InlineRenameDraft.text.removeValue(forKey: entry.url.fileNormalized)
+        let draft = InlineRenameDraft.take(for: entry.url)
         let ctx = context.window.commandContext(paneID: paneID)
         let session = InlineRename.begin(field: field, url: entry.url, isFolder: entry.isDirectory, text: draft, restoreFocus: browser) {
             [weak self, weak field] outcome in
@@ -79,6 +81,8 @@ extension ColumnViewController: RenameableContent {
         field.frame = renameFrame(row: place.row, in: table, isFolder: place.entry.isDirectory)
         DispatchQueue.main.async { [weak self, weak field] in
             guard let self else { return }
+            // a key may have taken the user somewhere else in that turn (X28)
+            guard context.mayEditName(of: renaming.url) else { return InlineRename.leave(renaming) }
             // the row may have gone, or the field been taken away, in the meantime
             let place = self.place(of: renaming.url.fileNormalized)
             let alive = place != nil && field?.superview != nil

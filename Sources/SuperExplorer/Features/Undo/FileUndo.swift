@@ -129,17 +129,18 @@ final class FileUndo {
         guard !isBusy else { return }
         isBusy = true
         step.registrationMark = newRegistrations + foreignRegistrations
-        Task { await perform(step, direction) }
+        let arrivals = Arrivals()
+        Task { await perform(step, direction, arrivals) }
     }
 
-    private func perform(_ step: UndoStep, _ direction: UndoDirection) async {
+    private func perform(_ step: UndoStep, _ direction: UndoDirection, _ arrivals: Arrivals) async {
         let record = await step.currentRecord()
         let env = environment
         let outcome = await Task.detached(priority: .userInitiated) { UndoEngine.apply(record, direction, env: env) }.value
-        finish(step, direction, outcome)
+        finish(step, direction, outcome, arrivals)
     }
 
-    private func finish(_ step: UndoStep, _ direction: UndoDirection, _ outcome: UndoOutcome) {
+    private func finish(_ step: UndoStep, _ direction: UndoDirection, _ outcome: UndoOutcome, _ arrivals: Arrivals) {
         isBusy = false
         step.record = outcome.record
         log.append("\(direction == .undo ? "undo" : "redo") \(step.entry.op.rawValue): done \(outcome.done.count), failed \(outcome.failures.count)\(outcome.isStale ? ", stale" : "")")
@@ -148,7 +149,7 @@ final class FileUndo {
         let journal = AppServices.shared.journal
         for event in outcome.events { journal.record(event.op, items: event.items, isReplay: true) }
 
-        if outcome.changedAnything { select(arrivalsOf: outcome) }
+        if outcome.changedAnything { select(arrivalsOf: outcome, arrivals) }
 
         if outcome.isStale {
             // it can never apply again: forget it on both sides, so it never blocks the operations before it
@@ -187,19 +188,15 @@ final class FileUndo {
     }
 
     /// What was put back is selected in the pane that shows its folder (as Finder selects what ⌘Z brings back).
-    private func select(arrivalsOf outcome: UndoOutcome) {
-        let arrivals = outcome.events.filter { $0.op == .move || $0.op == .rename }.flatMap(\.items).compactMap(\.to)
-        guard let first = arrivals.first, let context = AppServices.shared.windows.focused?.context else { return }
+    private func select(arrivalsOf outcome: UndoOutcome, _ arrivals: Arrivals) {
+        let back = outcome.events.filter { $0.op == .move || $0.op == .rename }.flatMap(\.items).compactMap(\.to)
+        guard let first = back.first, let context = AppServices.shared.windows.focused?.context else { return }
         let folder = first.parentFolder
-        guard arrivals.allSatisfy({ $0.parentFolder == folder }) else { return }
+        guard back.allSatisfy({ $0.parentFolder == folder }) else { return }
         // the active pane when it shows that folder, else another pane of a split tab that does (SP1)
         let tab = context.model.activeTab
         let paneID = ([tab.activePane] + tab.panes).first { $0.path == folder }?.id ?? tab.activePaneID
-        Task {
-            await ListingWaiter.wait(for: arrivals, in: folder)
-            guard let pane = context.model.pane(paneID), pane.path == folder else { return }
-            context.model.setSelection(paneID, arrivals)
-        }
+        Task { await arrivals.select(back, in: folder, pane: paneID) }
     }
 
     // MARK: test seam

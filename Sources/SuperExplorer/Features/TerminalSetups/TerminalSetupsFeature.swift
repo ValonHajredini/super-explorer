@@ -21,6 +21,8 @@ final class TerminalSetupsFeature: Feature {
             return !model.setups.items.isEmpty || TerminalSetupActions.canSave(ctx.model.activeTab, setups: model.setups)
                 || TerminalSetupActions.pendingUpdate(ctx.model.activeTab, setups: model.setups) != nil
         }
+        // a project's folder gets another name: its setups open there
+        FollowMoves.shared.register("terminal-setups", onMoves: { moves in TerminalSetupsModel.shared.change { $0.followMoves(moves) } })
 
         // View ▸ Terminal ▸ Save Setup…: no shortcut — every ⌘ / ⌃⌘ chord worth having is taken (⌘S Save, ⌃⌘S the sidebar, TM3's ⌃⌘ keys)
         app.commands.add(

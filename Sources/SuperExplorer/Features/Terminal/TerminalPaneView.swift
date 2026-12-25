@@ -45,6 +45,55 @@ final class TerminalPaneView: TerminalView, RawKeyResponder {
         if bounds.width > 40, bounds.height > 40 { onLayout?() }
     }
 
+    // MARK: drawing (a screen that is not shown is not painted all the time, X28: the rule is Core's `ScreenDrawing`)
+
+    var isShown: Bool { window?.isShown == true }
+    private var drawing = ScreenDrawing()
+    private var isWaiting = false
+    private var showing: [NSKeyValueObservation] = []
+    /// How often the screen was painted, and whether it shows what the terminal holds (the test driver).
+    private(set) var paintings = 0
+    var isPainted: Bool { !drawing.isOwed }
+
+    private static var now: Double { ProcessInfo.processInfo.systemUptime }
+
+    override func setNeedsDisplay(_ invalidRect: NSRect) {
+        paint(drawing.changed(isShown: isShown, now: Self.now), changed: invalidRect)
+    }
+
+    private func paintWhatIsOwed() { paint(drawing.due(isShown: isShown, now: Self.now), changed: bounds) }
+
+    private func paint(_ answer: ScreenDrawing.Answer?, changed: NSRect) {
+        switch answer {
+        case nil: break
+        case .part: super.setNeedsDisplay(changed)
+        case .all: super.setNeedsDisplay(bounds)
+        case .later(let seconds):
+            guard !isWaiting else { return }
+            isWaiting = true
+            DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { [weak self] in
+                self?.isWaiting = false
+                self?.paintWhatIsOwed()  // (it may have to wait on: the screen was painted, and changed again, in the meantime)
+            }
+        }
+    }
+
+    override var needsDisplay: Bool {
+        get { super.needsDisplay }
+        set { if newValue { setNeedsDisplay(bounds) } else { super.needsDisplay = false } }
+    }
+
+    override func viewWillDraw() {
+        super.viewWillDraw()
+        paintings += 1
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        showing = window?.observeShown { [weak self] in self?.paintWhatIsOwed() } ?? []
+        paintWhatIsOwed()
+    }
+
     // MARK: colours (the system's text and background; the 16 ANSI colours are Core's)
 
     override func viewDidChangeEffectiveAppearance() {

@@ -241,7 +241,7 @@ final class TerminalSession {
         if follow.shellMoved(to: real, paneIsAt: beside?.realPath, follow: TerminalSettings.shared.follow, userActed: userActed),
             let target
         {
-            model.navigate(target, to: folder)
+            model.navigate(target, to: folder, byUser: false)
         }
     }
 
@@ -332,7 +332,8 @@ final class TerminalSession {
     /// Look at the shell: what it is doing now. `seen` = its tab is in front of the user at this moment, which is what ends "finished".
     func lookAtActivity(seen: Bool) -> TerminalActivity {
         let now = Self.now
-        tracker.observe(job: job, now: now)
+        let job = job
+        tracker.observe(job: job, processor: job == .command ? process?.processorTime : nil, now: now)
         if seen { tracker.seen(now: now) }
         return tracker.activity(now: now)
     }
@@ -369,11 +370,9 @@ final class TerminalSession {
         let model = model
         let id = paneID, shell = shellID
         end()
-        // the panes are rearranged under the user: a name being typed in one of them is kept first, as SP1's ✕ keeps it
-        let window = AppServices.shared.windows.controllers.first(where: { $0.context.model === model })?.context
-        if let window { SplitActions.finishEditing(in: window) }
         // `exit` closes THIS shell: its sibling takes the room, and the last shell closes the pane as TM1's does
-        // (the pane's view takes the keyboard to the shell that took its place: `TerminalViewController`)
+        // (the pane's view takes the keyboard to the shell that took its place: `TerminalViewController`). A file's name that is being typed
+        // beside it goes on: it was saved half typed, and the other half went to the list (X28, `SplitGridView.apply`)
         model?.closeTerminalShell(in: id, shell: shell)
     }
 

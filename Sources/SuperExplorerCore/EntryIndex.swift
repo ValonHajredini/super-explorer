@@ -16,6 +16,7 @@ public struct EntryIndex: Sendable {
     }
 
     public func row(of url: URL) -> Int? { rowByURL[url] }
+    public subscript(url: URL) -> Int? { rowByURL[url] }
 
     /// The rows of the `urls` the list has, ascending, each once.
     public func rows(of urls: [URL]) -> [Int] {

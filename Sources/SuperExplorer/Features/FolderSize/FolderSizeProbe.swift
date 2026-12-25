@@ -27,7 +27,7 @@ enum FolderSizeProbe {
         guard let context = AppServices.shared.windows.focused?.context else { return out }
         let model = context.model
         let active = model.activePane
-        if let volume = VolumeList.volume(for: active.path.path, in: VolumesStore.shared.volumes),
+        if let volume = VolumesStore.shared.volume(for: active.path),
             let card = FolderSizeCardModel.make(context: context, volume: volume)
         {
             var diskCard: [String: Any] = [

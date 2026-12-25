@@ -371,9 +371,10 @@ struct R1_AtHomeTests {
             try await app.waitUntil(timeout: 10, "the pane stepped to Projects with its columns") {
                 $0.pane.path == p("Projects") && $0.columns.folders == [fx.path, p("Projects")] && Self.screens($0).isEmpty
             }
+            // (the column shows the folder's cached listing until the fresh one is in, some 40 ms: X28)
+            try await app.waitUntil("the column lists what is left") { $0.columns.names(1) == ["mobile-app"] }
             let state = try await app.state()
             #expect(state.feature("vanished")["notices"].strings == ["“api-server” was moved or deleted"], "the folder that went, not the one the pane was in")
-            #expect(state.columns.names(1) == ["mobile-app"])
             // every folder of the dead tree left the history with it: Back never walks into one
             #expect(state.pane.history == [fx.path, p("Projects")], "\(state.pane.history)")
         }
@@ -438,6 +439,66 @@ struct R1_AtHomeTests {
             try await app.key("cmd+]")
             try await app.waitUntil("Forward still leads into app, under its new path") {
                 $0.pane.path == fx.path("Projects 2026/app") && $0.pane.visibleNames == ["main.swift"] && Self.screens($0).isEmpty
+            }
+        }
+    }
+
+    /// X28 — a project's folder gets another name in a terminal while tabs are deep inside it. They were thrown out to the folder above it
+    /// ("moved or deleted", no way Back), and what the app remembers of the folder stayed at the old name.
+    @Test("a folder above the panes' is renamed from outside: every tab goes along, and so does all that is remembered of it")
+    func everythingFollowsARenameFromOutside() async throws {
+        let fx = try Fixture.make(Self.tree)
+        let home = try Fixture.makeHome()
+        let userData = try Self.makeUserData()
+        defer { fx.delete(); home.delete(); try? FileManager.default.removeItem(at: userData) }
+        let settings = userData.appendingPathComponent("settings")
+        try FileManager.default.createDirectory(at: settings, withIntermediateDirectories: true)
+        func save(_ name: String, _ json: [String: Any]) throws {
+            try JSONSerialization.data(withJSONObject: json).write(to: settings.appendingPathComponent("\(name).json"))
+        }
+        // the apps of Projects, the folder new tabs open in, a terminal setup that was saved there
+        try save("launcher", ["sets": [fx.path("Projects"): ["inherit": true, "items": [LauncherWorld.item("calc", LauncherWorld.calculator)]] as [String: Any]]])
+        try save("preferences", ["newWindows": "folder", "folder": fx.path("Projects/lib")])
+        let panes: [[String: Any]] = [["path": fx.path("Projects/app"), "viewMode": "list"], ["path": fx.path("Projects/app"), "viewMode": "terminal", "partner": 0]]
+        try save("terminal-setups", ["version": 1, "items": [["id": "one", "name": "app", "tab": ["layout": "right", "activePane": 0, "panes": panes] as [String: Any]] as [String: Any]]])
+
+        try await SuperExplorerApp.withApp(startPath: fx.path, home: home.path, userData: userData.path) { app in
+            for folder in ["Projects", "Projects/app"] {
+                try await app.doubleClick(identifier: Self.entry(fx, folder))
+                try await app.waitUntil("\(folder) is open") { $0.pane.path == fx.path(folder) && $0.pane.loadState == "loaded" }
+            }
+            try await app.chooseView("Icons")  // …and the view this folder has from now on
+            try await app.waitUntil("app shows icons") { $0.pane.viewMode == "icon" }
+            #expect(try await app.state().feature("launcher")["bar"]["setFolder"].string == fx.path("Projects"))
+            try await app.key("cmd+t")
+            try await app.waitUntil("both tabs are known") { state in
+                Self.tabPaths(state) == [fx.path("Projects/app"), fx.path("Projects/lib")]
+                    && [fx.path("Projects/app"), fx.path("Projects/lib")].allSatisfy(state.feature("vanished")["identified"].strings.contains)
+            }
+
+            try fx.rename("Projects", to: "Work")
+            try await app.waitUntil(timeout: 10, "both tabs go along") {
+                Self.tabPaths($0) == [fx.path("Work/app"), fx.path("Work/lib")] && $0.pane.visibleNames == ["lib.swift"] && Self.screens($0).isEmpty
+            }
+            #expect(Set(try await app.state().feature("vanished")["notices"].strings) == ["Followed “Projects” to “Work”"])
+            try await app.key("ctrl+tab")
+            try await app.waitUntil("the first tab, with its history and its apps") {
+                $0.pane.path == fx.path("Work/app") && $0.pane.history == [fx.path, fx.path("Work"), fx.path("Work/app")]
+                    && $0.feature("launcher")["bar"]["setFolder"].string == fx.path("Work")
+            }
+            #expect(try await app.state().feature("settings")["folder"].string == fx.path("Work/lib"), "new windows and tabs open where the folder is now")
+            let setups = try String(contentsOf: settings.appendingPathComponent("terminal-setups.json"), encoding: .utf8).replacingOccurrences(of: "\\/", with: "/")
+            #expect(setups.contains(fx.path("Work/app")) && !setups.contains(fx.path("Projects/app")), "\(setups)")
+
+            // out to a folder that is shown as a list, and in again: it has its own view
+            try await app.key("cmd+up")
+            try await app.waitUntil("Work") { $0.pane.path == fx.path("Work") && $0.pane.selectedNames == ["app"] }
+            try await app.key("cmd+up")
+            try await app.waitUntil("out of it") { $0.pane.path == fx.path && $0.pane.selectedNames == ["Work"] }
+            try await app.chooseView("List")
+            for (folder, view) in [("Work", "list"), ("Work/app", "icon")] {
+                try await app.doubleClick(identifier: Self.entry(fx, folder))
+                try await app.waitUntil("\(folder) as \(view)") { $0.pane.path == fx.path(folder) && $0.pane.viewMode == view }
             }
         }
     }

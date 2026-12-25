@@ -169,6 +169,33 @@ final class InlineRename: NSObject, NSTextFieldDelegate {
         (field.currentEditor() as? NSTextView)?.setSelectedRange(suspended.selection)
     }
 
+    /// `suspend()`, when the name is being edited somewhere in `view`.
+    static func suspend(in view: NSView) -> Suspended? { isEditing(in: view) ? suspend() : nil }
+
+    /// The view with the field was only put into another place (the panes of a tab were arranged anew): the same field goes on.
+    static func resume(_ suspended: Suspended) {
+        let field = suspended.session.field
+        // it still holds its old editor: taking the keyboard back would end that one and save half a name. While the session is parked
+        // nobody hears of its end
+        field.abortEditing()
+        resume(suspended, on: field)
+    }
+
+    static func isEditing(in view: NSView) -> Bool { current?.field.isDescendant(of: view) ?? false }
+
+    /// Is `view` the field with the name, or a part of it?
+    static func isField(_ view: NSView) -> Bool { current.map { view.isDescendant(of: $0.field) } ?? false }
+
+    /// The user went on (to the terminal, into the search field) while the view reloaded: the rename is over and keeps what was typed, as a
+    /// click elsewhere does, and the keyboard stays where they are.
+    static func leave(_ suspended: Suspended) {
+        let session = suspended.session
+        guard session.suspended, !session.finished else { return }
+        session.suspended = false
+        session.field.stringValue = suspended.text
+        session.end(.commit(suspended.text))
+    }
+
     // MARK: ending
 
     func end(_ outcome: Outcome) {
@@ -195,12 +222,17 @@ final class InlineRename: NSObject, NSTextFieldDelegate {
         case #selector(NSResponder.cancelOperation(_:)):
             end(.cancel)
             return true
+        case #selector(NSResponder.insertTab(_:)), #selector(NSResponder.insertBacktab(_:)):
+            // the name is kept and the files have the keyboard again, as after Return. AppKit would look for the next view that takes keys
+            // and mostly finds none: nobody had the keyboard then, and the arrows moved nothing until a click (X28)
+            end(.commit(textView.string))
+            return true
         default:
             return false
         }
     }
 
-    /// A click elsewhere (or Tab) ends editing too: Finder keeps what was typed.
+    /// A click elsewhere ends editing too: Finder keeps what was typed.
     func controlTextDidEndEditing(_ notification: Notification) {
         guard !suspended else { return }
         end(.commit((notification.object as? NSTextField)?.stringValue ?? field.stringValue))
@@ -210,8 +242,13 @@ final class InlineRename: NSObject, NSTextFieldDelegate {
     static var testState: [String: Any]? {
         guard let session = current, !session.suspended, let editor = session.field.currentEditor() as? NSTextView else { return nil }
         let range = editor.selectedRange()
+        // where the field is in its window (origin top-left) and whether any of it is in sight: a tile of the icon view is ONE accessibility
+        // element, so the driver's `elements` does not list the field in it
+        let frame = session.field.convert(session.field.bounds, to: nil)
         return [
             "path": session.url.path, "text": editor.string, "selectionStart": range.location, "selectionLength": range.length,
+            "frame": ["x": frame.minX, "y": (session.field.window?.frame.height ?? 0) - frame.maxY, "width": frame.width, "height": frame.height],
+            "inSight": session.field.visibleRect.intersects(session.field.bounds),  // (`visibleRect` reaches past the bounds since macOS 14)
         ]
     }
 }
@@ -219,7 +256,8 @@ final class InlineRename: NSObject, NSTextFieldDelegate {
 extension InlineRename {
     /// What a view calls to rename `entry`: `field` shows its name. The result goes through Finder's rules (`FileOpsRunner.finishRename`).
     static func begin(field: NSTextField, entry: FileEntry, restoreFocus: NSView?, context: PaneContext) {
-        let draft = InlineRenameDraft.text.removeValue(forKey: entry.url.fileNormalized)
+        guard context.mayEditName(of: entry.url) else { return }  // the view waited for the item to be listed, and the user went on meanwhile
+        let draft = InlineRenameDraft.take(for: entry.url)
         let ctx = context.window.commandContext(paneID: context.paneID)
         begin(field: field, url: entry.url, isFolder: entry.isDirectory, text: draft, restoreFocus: restoreFocus) { outcome in
             FileOpsRunner.finishRename(outcome, url: entry.url, isFolder: entry.isDirectory, ctx: ctx)

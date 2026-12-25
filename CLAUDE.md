@@ -384,13 +384,25 @@ Selection is a list of normalised file URLs (`PathUtil.normalize`), not row inde
   before the pane leaves a folder and keeps the answer in the entry (`PaneState.rememberedScroll`). On the way back the view feeds
   its updates to a `ScrollRestoration` (Core): `folderChanged(to:remembered:viewMode:)` then `settle(rowsAreIn:)` hands back **once**
   `.state(saved)` (scroll back) or `.top` (a fresh folder — or Up — starts at the top and then shows the selection); while
-  `isPending` the view must not scroll the selection into view itself. `ListViewController` and `IconViewController` both do it — copy either for the
+  `isPending` the view must not scroll the selection into view itself. **A view that makes room for another one in the same folder leaves its place there too** (X28,
+  `BrowserModel.viewMakesRoom`: the user chose another view, a search shows its results), so the folder comes back exactly as it was; and a remembered place counts only while
+  the same items are selected (`rememberedScroll`): the memory of an entry Back once brought used to send a list that was made anew much later to the place of that time. A view is
+  filled in `viewDidLoad`, before it has a size: it applies its first scroll when it has room, and once more a turn later (`waitingScroll` in the list and the icon view).
+  **A folder that gets another name, or is away for a moment, keeps its place as well** (X28, `BrowserModel.staysWhereItIs`: asked before a pane follows a move, and when a listing that showed files fails). `ListViewController` and `IconViewController` both do it — copy either for the
   column view (a view that cannot honour another view's anchor ignores a `ScrollState` whose `viewMode` is not its own; the icon grid
   lays itself out before it reads a tile's frame: `layoutSubtreeIfNeeded()` after `reloadData()`).
 - **Observe, don't poll.** SwiftUI reads the model directly. AppKit code follows it with `ObservationLoop` (a
   `withObservationTracking` re-armed on the next main-actor turn): `loop = ObservationLoop { [weak self] in self?.update() }` —
   the closure runs now and again whenever an `@Observable` property it **read** changes, so read what you need inside it and
   push it into the AppKit view there. Keep the loop in a property of its owner (capture the owner weakly) and `cancel()` it on teardown.
+  **A loop must never change what it reads, nor two loops what the other one reads (X28)**: they keep each other going for as long as the app
+  runs. The "Open here" bars did (one shared cache of 64 folders: a bar's read pushed another bar's folder out, whose bar read it again…) — a
+  core for days and 40 GB. So a cache that views follow must forget WITHOUT anything a view reads changing (`LauncherFits`: an object of its own
+  per folder, held by who shows it), and a write is skipped when the value is the same (`activatePane`). `ObservationLoop` (Core, `Observing/`)
+  counts its runs by the place in the code that made it (`features.loops` = `{runs: {"SuperExplorer/ListViewController.swift:178": 12}, total,
+  slowed}`); `X28_QuietTests` brings the app into a day's work and asserts that NOTHING runs for five seconds — a new store or cache that views
+  follow is covered by it as soon as the test's fixture uses it. As a last resort `LoopFuse` (Core) slows a place that has taken 20 % of the main
+  thread for two whole minutes down to 3 % and writes it to the log (category `updates`); it is a fuse, not a fix.
 - **A pane's entries** are `model.paneEntries(paneID)` (`PaneEntries`): `entries` (filtered by `entryFilters` and
   `showHidden`, **Finder-sorted** by `pane.sort`), `loadState` (`.loading / .loaded / .message(text, code)`). A list view
   reads `entries` and pushes the user's selection back with `setSelection` (NSTableView's
@@ -460,6 +472,11 @@ failures as `NSAlert` sheets (`FileOpAlerts`: "You can’t paste “Alpha” her
   where the Trash put it — what a put-back needs) and the journal posts ONE `FileJournal.didRecord` notification (`note.journalEntry`). U1 (undo) builds on the
   entries and records its own replays with `isReplay: true`; "follow moved folders" rebases paths for `.move` / `.rename`; TR1 (transfers) records through the same call, once per finished paste / duplicate. **A new
   file operation in the app must call `record`.** In memory, last 200 entries; the test driver shows them in `features.fileops.journal`.
+- **What an operation brings is selected by `Arrivals` (X28, `Features/FileOps/Arrivals.swift`), and only while the user has picked nothing else.** Make one in the same turn as the
+  user's action, `await arrivals.select(landed, in: folder, pane: ctx.paneID)` after the work (`pane: nil` = every pane that shows the folder: a drop). A big copy takes minutes: when it
+  was over the selection jumped to the copies, and a ⌘⌫ meant for the file picked meanwhile hit them; a click on another file — one way to finish a name — was undone by the very
+  rename it had ended. `BrowserModel.picks(in:)` counts what the USER selected; whatever selects or lets go on its own passes `setSelection(…, byUser: false)`. Never over a search
+  or a tag's list (the pane would select what it does not show). A new operation uses it, never `ListingWaiter` + `setSelection`.
 - **The clipboard is the system pasteboard** (`ClipboardState`): ⌘C writes file URLs (one pasteboard item each, what Finder writes and reads), ⌘V reads whatever file
   URLs are there — from Finder too. ⌘X writes the same and marks the items cut (`CutMark` + the pasteboard's `changeCount`): they are drawn faded until a ⌘V moves them;
   a ⌘C in another app in between turns that ⌘V into a plain copy and clears the mark. ⌥⌘V (Edit ▸ Move Item Here) moves what ⌘C copied. After a move the stale URLs
@@ -470,16 +487,30 @@ failures as `NSAlert` sheets (`FileOpAlerts`: "You can’t paste “Alpha” her
 - **Rename in place — the seam `PaneViewController.beginRename(_ url:)`**: it hands the request to the pane's view if it conforms to `RenameableContent`
   (`Features/FileOps/RenameSeam.swift`; `ListViewController` does, the icon / column views add the same). A view only gives `InlineRename.begin(field:entry:restoreFocus:context:)`
   the text field that shows the name; the rest is shared: the field turns into an editable one with the name WITHOUT its extension selected (`FileNaming.baseNameLength`),
-  Return commits, Esc cancels, a click elsewhere commits, then `FileOpsRunner.finishRename` applies Finder's rules — an empty name puts the old one back, `/` or `:` are
+  Return commits, Esc cancels, Tab / ⇧Tab and a click elsewhere commit, then `FileOpsRunner.finishRename` applies Finder's rules — an empty name puts the old one back, `/` or `:` are
   refused with a sheet and the field comes back with what was typed, a changed / dropped extension asks "Are you sure you want to change the extension…?" ("Keep .pdf" is the default button, as in Finder, "Use .txt" the other),
   a name that begins with a dot asks first when hidden files are not shown (the item would vanish; Finder refuses such a name, we ask: "Use Dot" / "Cancel"), a
   taken name says so. Triggers: Return / Enter and File ▸ Rename (`file.rename`), the slow click (`SlowClickRename`: one local event monitor; a view gives the name's
-  hit-test through `EntryNameHitTesting`, the decision is `RenameArming` in Core), ⇧⌘N / ⌥⌘N (the new item is selected, then renamed). `WindowContext.beginRename(url, in:)`
+  hit-test through `EntryNameHitTesting`, the decision is `RenameArming` in Core: also, the files must have had the keyboard in the key window BEFORE the click — one that comes back from the terminal or from another window only means "here", X28), ⇧⌘N / ⌥⌘N (the new item is selected, then renamed). `WindowContext.beginRename(url, in:)`
   starts one from anywhere.
+  **A name that opens later than it was asked for asks again whether the user is still there (X28)**: the slow click opens it after the double-click interval, a new item's
+  once it is listed (up to 2 s). By then a key may have taken the user to the terminal, the other pane or the search field, and the name would take the keyboard back from
+  there: `SlowClickRename.filesHaveTheKeyboard` and `PaneContext.mayEditName(of:)` say no. Only a refused name (`InlineRenameDraft`: kept 3 s, used once) comes back
+  wherever the user is, as in Finder: a sheet has just told them. (A local event monitor does not hear of a key that `KeyRouter` took — Tab, Space,
+  Return, ⌃Tab: `sendEvent` returns before AppKit asks the monitors. Never cancel something "at the next key" with a monitor alone.)
+  **A name that is being typed stays with its file until the user ends it, and is kept however they go on (X28; `X28_NamesTests`).**
+  - *The user goes on:* `BrowserModel.onDeparture` runs before every way of going somewhere (a row or a tag of the sidebar, Back, Forward, Up, a history menu, another view) and
+    `PaneAreaViewController` ends the editing there — in ONE place: left to the reload that follows, the list and the icon view threw the name away and the gallery's field stayed open over
+    the next folder. A press beside the field ends it before the press is handled (`PaneActivation`; a control — a scroll bar, a chip — does not), so it also ends in the parts that
+    take no keyboard (the gallery's big picture) and before a right-click builds its menu.
+  - *Something else happens:* the view parks the session and goes on. `InlineRename.suspend(in:)` / `resume(_:)` for a view that is only moved (the split is arranged anew because the shell
+    beside it ended — AppKit calls `viewDidAppear` again for it), `suspend()` / `resume(_:on:)` for a reload. Two traps: a field that still holds its old editor must `abortEditing()`
+    while the session is parked, or taking the keyboard back ends the old editing and saves half a name; and a parked session is `leave`d (kept), never resumed, when the user has gone elsewhere.
 - **Trash**: `FileManager.trashItem(at:resultingItemURL:)` (the resulting URL goes in the journal), never the home folder, a volume or the startup disk; Finder's
   "move to trash" sound as an `AudioServices` system sound, which macOS itself silences when System Settings turns interface sounds off (`TrashSound` reads no preference). Under e2e `SE_TRASH_DIR` replaces the real Trash (`Trasher.folder`).
 - **Driver seams** (`features.fileops`, `features.clipboard` in `state`): `journal`, `alerts` (everything said), `alert` (the sheet that is up: title, detail, buttons — the
-  driver cannot click a sheet, so the commands `fileops.alert.button-1…3` press its buttons), `rename` (path, the field's text and selection), `contextMenu` (what the
+  driver cannot click a sheet, so the commands `fileops.alert.button-1…3` press its buttons), `rename` (path, the field's text and selection, its `frame` in the window and `inSight`: a tile of the
+  icon view is one accessibility element, so `elements` does not list the field in it; X28), `contextMenu` (what the
   right-click menu holds for the active pane — the real one is modal), `trashSounds`, `dimmed` (rows drawn faded), `cut`, `pasteboard`.
 - Context-menu groups used: `new` 10 (background only: New Folder / Text File / Markdown File), `file` 20 (Rename 2, Duplicate 4 — Finder's order, gaps for Get Info 1 / Compress 3),
   `clipboard` 30 (Copy, Cut, Paste Item), `trash` 6 (`ContextMenuGroup.trash`: Move to Trash sits in Finder's top block — C1). File menu groups: 5 new items, 10 open, 20 rename /
@@ -492,7 +523,8 @@ a blank **filler column** last (it takes the width the real columns leave, so th
 column is a press on the table — `fitFiller()` sets it by hand, `columnAutoresizingStyle` is `.noColumnAutoresizing`).
 - **Sorting.** A header click sets `pane.sort` (`SortKey`: name, dateModified, dateCreated, dateLastOpened = access time, dateAdded, kind,
   size); the same header again reverses; the first click is Finder's direction (`SortSpec.firstClick`: A→Z for Name / Kind, newest / biggest first
-  for dates / Size). Commands `list.sort.<key>` do the same from the menu. Order is `FinderOrder` (`localizedStandardCompare`); above 2000 entries
+  for dates / Size). Commands `list.sort.<key>` do the same from the menu. Order is `FinderOrder` (`localizedStandardCompare`); from 16 entries on
+  (X28; it was 2000, and a folder of 1,500 files was sorted the slow way on the main thread each time something in it changed)
   `FastOrder` sorts by an ASCII comparator and then the exact pass fixes any difference, so the result is **always exactly Finder order**.
 - **Columns.** Ids in `ListColumnID`: `name date created opened added kind size tags` (Tags: T1's `TagsListStyle` fills it). Right-click a header for
   Finder's column menu — its lines in Finder's order (`ListColumnID.headerMenu`: Date Modified, Date Created, Date Last Opened, Date Added,
@@ -529,7 +561,9 @@ column is a press on the table — `fitFiller()` sets it by hand, `columnAutores
   `table.registerForDraggedTypes` / `setDraggingSourceOperationMask` — nothing in `ListTableView` has to change; the other cells keep drawing the rectangle.
 - **Live update.** A refresh is a diff (`ListDiff.between`: common prefix / suffix + `CollectionDifference` on the middle, ≤ 3000 changed): rows are
   inserted / removed / reloaded in place, so the selection, anchor and scroll position stay and nothing flickers; a different folder or a re-sort that moved
-  everything `reloadData`s and puts the selection back from the model.
+  everything `reloadData`s and puts the selection back from the model. **The model may select what the folder does not list yet** (a rename: the pane follows the
+  journal at once, the listing comes some milliseconds later): `syncSelection` leaves the rows as they are and selects it when it comes (`needsSelectionRestore`, X28).
+  It used to take the empty answer for the whole one: after every rename in the list no row was highlighted and ↓ went to the top.
 - **Big folders** (measured, 100,300 entries, debug build; numbers are in the L1 report): `getattrlistbulk` listing (`BulkListing`) ≈ 0.2–0.3 s. It answers
   **only on APFS and HFS+**, and returns `nil` — the caller then lists with `FileManager`, as before L1 — for every other volume (exFAT / FAT / SMB / NFS: the raw
   call also returns the AppleDouble `._name` files that `FileManager` and Finder never list — measured on exFAT, 6,024 names for 3,012 files), a folder it may not
@@ -779,15 +813,23 @@ Both listen to `FileJournal.didRecord` (`FileJournal.observe { entry in … }`, 
   it makes when a content view asks before the delegate is set, and its validation ignores an `undoManager` override), so do not try `windowWillReturnUndoManager` again. With **no window open** (the last one closed, the app stays) the app delegate — the end of the responder chain — answers the same two actions
   (`Features/Undo/AppDelegate+Undo.swift`), so the history outlives its windows as Finder's does. Commands `edit.undo` / `edit.redo` exist for the palette (`runWithoutWindow` too).
 - **Follow moves — the seam.** `FollowMoves.shared.register("<id>", onMoves: { moves in … })` (a `[PathMove]`, `from` → `to`, for `.move` / `.rename` including the ones an undo
-  does) and `register("<id>", onTrashed: { urls in … })` (the folders that went to the Trash). Rebase with `PathRebase.rebase(url, moves)` (innermost move wins, never chains) —
-  Core, unit-tested: a path is moved only when it IS the moved folder or lies inside it by whole components (`/a/b` never moves `/a/bc`), and a change of case only
-  (`proj` → `Proj`) is a rename like any other. A new store that keeps paths adds ONE `FollowMoves.shared.register(…)` call in **its own** feature's `register(in:)`
+  does) and `register("<id>", onTrashed: { urls in … })` (the folders that went to the Trash). **Whoever has several paths makes ONE `PathMoveTable(moves)` (`TrashedPathTable(urls)`)
+  and asks it about each** (`rebase(url)`, `destination(of:)`, `touches(folder:)`; `landing(of:)`, `holds(_:)`): it looks a path up by the folders above it (`PathRebase.upwards`), so
+  thousands of files moved at once cost milliseconds. `PathRebase.rebase(url, moves)` is for ONE path — it makes a table each time; comparing every remembered path with every move
+  held the main thread for ten seconds after a move of 1,000 files (X28, `PathRebaseTests.thousandsOfFilesAreFollowedAtOnce`). The rules (innermost move wins, never chains) are
+  Core's, unit-tested: a path is moved only when it IS the moved folder or lies inside it by whole components (`/a/b` never moves `/a/bc`), and a change of case only
+  (`proj` → `Proj`) is a rename like any other. `BrowserModel.followMoves` sets its `state` only when a pane of the window is concerned. A new store that keeps paths adds ONE `FollowMoves.shared.register(…)` call in **its own** feature's `register(in:)`
   (handlers run on the main thread, in registration order, right after the operation landed — the order between stores does not matter) — no edit to anybody
   else's file; `FollowMovesFeature` registers the two that predate the seam. Wired today: **panes** (every window: path, history, selection,
-  anchor — `BrowserState.followMoves` / `followTrashed`; a pane whose folder is trashed goes to the nearest surviving parent and a search it had open there ends; a
+  anchor and what every history entry remembers — X28: Back into a folder that was renamed meanwhile knew nothing of its selection and place, and dropping a trashed entry put the
+  memory out of step with the history — `BrowserState.followMoves` / `followTrashed`; a pane whose folder is trashed goes to the nearest surviving parent and a search it had open there ends; a
   searched folder that is renamed keeps its search), the **per-folder view memory** (V1, `FolderViewStore.followMoves`) and the **per-folder sort and columns** (L1,
   `ListSettingsStore.followMoves` → `ListViewSettings.followMoves`, Core), **folder groups** (G1, `GroupsStore.followMoves` / `forget(trashed:)`) and the **launcher sets** (LB1,
-  `LauncherStore.followMoves`), the **Drop Stack** (DS1, registered in `DropStackFeature`: `DropStackStore.followJournalMoves` / `followTrashed`) and **tag edits in the undo history** (T1, `TagUndo` — tags register their own steps on `FileUndo.shared.manager`, see "Tags"). Favorites find their folder by bookmark (SB1) and need nothing.
+  `LauncherStore.followMoves`), the folder new windows open in (K2, `AppPreferences.follow`), the **saved terminal setups** (TM5, `TerminalSetups.followMoves`; X28 — they opened the nearest folder
+  that was left), the palette's recents, the **Drop Stack** (DS1, registered in `DropStackFeature`: `DropStackStore.followJournalMoves` / `followTrashed`) and **tag edits in the undo history** (T1, `TagUndo` — tags register their own steps on `FileUndo.shared.manager`, see "Tags"). Favorites find their folder by bookmark (SB1) and need nothing.
+  **A folder that somebody else renames** (a terminal, Finder) while a pane shows it, or something in it, is announced to the same stores (R1: `FollowMoves.shared.announce(moves:, except: "panes")`),
+  so a store may hear of one move twice (two windows notice it) and must not mind. Nobody hears of a rename outside while no pane is in the folder: only what keeps a bookmark (Favorites, groups,
+  Super Drop's receive folder) finds it then.
 - **Driver seams**: `features.undo` (`canUndo`, `canRedo`, `undoTitle`, `redoTitle`, `busy`, `levels`, `recorded` / `captured` = operations registered / with their identities and stamps taken — the capture runs off the main thread right after the operation, so a test that changes an item behind the app's back waits for `captured`, never sleeps —, `told` = every sentence said, `log`), `features.followMoves.followers`. The commands
   `edit.undo` / `edit.redo` run the same code as ⌘Z / ⇧⌘Z. Under e2e the Trash is `SE_TRASH_DIR`; Finder is never asked.
 - **Extract is covered (P4)**: `JournalOp.extract`, a *creating* op like a duplicate — `[JournalItem(from: archive, to: extracted folder)]`, undo sends the folder to the Trash
@@ -874,6 +916,10 @@ System Settings ▸ Appearance ▸ Sidebar icon size, native insertion lines and
   home. File ▸ Eject (**⌘E**, `volumes.eject`) ejects the drive the active pane is on. Under `SE_E2E=1` + `SE_VOLUMES_DIR` the list is that
   folder (see the env table); Eject there records the request in `features.volumes.ejects`, takes the drive out of the list (never touches the
   folder) and refuses a drive that has a file named `.busy`.
+  **Which drives there are and how full they are is separate (X28)**: `VolumesStore.volumes` / `mount(for:)` never carry free bytes, `volume(for:)` /
+  `disk` do. The free space changes with every file anybody writes, and the sidebar's body reads the list: with the numbers in it every sidebar of
+  every tab was made anew every 30 s and after each file operation (`features.sidebar.rebuilds` counts them). `VolumeSpace.looksLike` = the new number
+  READS the same, so nothing is written.
 - **Disk card** (`.bottom` section, order 10): the volume of the active pane's folder — name, the system's capacity gauge (accent tint) and
   "120 GB available of 494 GB" from `volumeAvailableCapacityForImportantUsage` (what Finder calls available, purgeable space included). Re-read
   when the pane goes somewhere and every 30 s while the sidebar is on screen (`VolumesStore.refreshCapacity`).
@@ -937,8 +983,11 @@ and the data a copy keeps (F1 proved it). What was measured on macOS 27 and deci
 
 **The seam every view uses — `TagStore.shared` + `TagDotsView`.**
 - `TagStore.shared.tags(for: url)` → the file's tags with colours resolved, from a cache, `nil` while the first read is on its way (reads are
-  batched, ≤ 400 paths, off the main thread). It follows changes made behind our back: a folder whose files are cached keeps a `DirectoryListing`
-  subscription (≤ 8 folders, LRU) and re-reads what it holds when FSEvents says something in the folder changed (xattr writes included). That subscription is `refreshing: false` (see "Directory service" above).
+  batched, ≤ 400 paths, off the main thread). It follows changes made behind our back: a folder some pane lists and whose files are cached keeps a `DirectoryListing`
+  subscription (every such folder: with a limit of 8, the tabs beyond it did not notice a tag set in Finder, X28) and re-reads what it holds when FSEvents says something in the folder
+  changed (xattr writes included). That subscription is `refreshing: false` (see "Directory service" above).
+  The cache is Core's `TagCache`: ≤ 4,000 files of a folder, ≤ 20,000 altogether, and **when it is full it makes room for thousands, never for one** — it used to go through all of itself for
+  every further file, so from the 20,000th file of a big folder on every step of a scroll took seconds (X28, `TagCacheTests`). A cache that makes room does it like that.
   `TagStore.didChange` (userInfo `paths`) is posted after every change; `generation` is `@Observable`.
 - **Writes** go through `TagStore.shared.apply(.add(tag) | .remove(name) | .set(names), to: urls)` — one write at a time for the whole app
   (`TagWriter` actor: a read-modify-write per file, so two quick toggles never lose one), never a "set all tags" of a stale list, so a tag the
@@ -1147,7 +1196,7 @@ grey while the window is inactive).
     label through `InlineRename`, a reload under it is survived with `suspend` / `resume`), the grid is `EntryNameHitTesting` (the slow
     click on a name), and a cut tile is drawn at `ClipboardState.cutAlpha` until it is pasted.
 - **Selection:** click, ⌘-click (toggle), ⇧-click (the range from the anchor — `IconCollectionView` does it itself, the collection view only adds the one
-  tile), ⌘A, arrows in two dimensions (native; ⇧ + arrow extends in reading order, `GridSelection` in Core), the **rubber band** from empty
+  tile), ⌘A, arrows in two dimensions (native; ⇧ + arrow extends in reading order, `GridSelection` in Core; **with nothing selected** — after a click on empty space, a folder that was just opened — the collection view does nothing, so the first arrow selects the first tile, ← / ↑ the last: `GridSelection.start`, X28), the **rubber band** from empty
   space (native; ⌘ adds) — and **empty space includes a tile's margins and the room around a short name** (MS1, as Finder): only the icon
   and the name pill are the file (`IconItemView.hitTest` / `isOnFile`, which the collection view asks for its selection, its rubber band
   and its drag alike; code that looks by frame uses `IconCollectionView.fileIndexPath(at:)`, never `indexPathForItem(at:)` alone — clicks,
@@ -1157,6 +1206,21 @@ grey while the window is inactive).
   the tiles' live highlight follows it (`bandRect`, grown in `mouseDragged` / `mouseUp`). Tiles are at least `IconGridMetrics.itemSpacing` /
   `lineSpacing` (12 pt) apart, a plain click inside a multi-selection collapses it on mouse-up (also ours — the collection view does not).
   The controller pushes the selection into the model and follows the model back (Up, ⌘A…); the anchor/focus of ⇧ are view-local.
+- **What gets selected comes into sight (X28)** — a typed name, ⇧ + arrow, a new folder, a paste, a renamed file, the folder ⌘↑ comes from — through `bringIntoSight(_:)`
+  (Core `GridScroll`: no further than it takes; the first row brings the header along), **never `scrollToItems(at:scrollPosition: .nearestVerticalEdge)`: on macOS 27.2 it
+  does nothing at all** (measured; `.bottom` and `.centeredVertically` do scroll), so all of those were selected out of sight and a new folder's name did not even open.
+  Only what was not selected before scrolls the grid: a ⇧-click never does (its tile is under the pointer), nor does a file of the selection that went away
+  while the user had scrolled on. `X28_InSightTests` asks the same of all four views.
+- **…and stays there when the tiles flow into other rows (X28)**: a terminal opens beside the pane, the preview, a narrower window, another icon size. `tilesMayHaveFlowed()`
+  goes along with the first selected tile if the user could see it (`selectionIsInSight`: looked at on every step of a scroll, one tile, so it costs nothing); who had scrolled
+  away from it stays where they are. A grid that is made anew (the pane showed another view, a search ended) is filled in `viewDidLoad`, before it has a size: its first scroll —
+  to the selected file, or to where Back left the folder — waits for one (`waitingScroll`). Two traps, both measured: the insets come in a SECOND round of the same layout pass and
+  change the columns once more (so it looks again a turn later), and while a pane is put into another place of the split the flow layout answers with EMPTY frames, which are no answer.
+- **A tile whose name is being edited can go at any moment (X28): `NSCollectionView` uses the tile with the first responder again like any other** (a table keeps such a row). Measured on
+  macOS 27.2: with other columns (a wider window, a pane beside it) it configures the tiles IN PLACE for other files — the open field then named another file —, and a tile that is scrolled
+  away is HIDDEN first (`-[NSCollectionViewItem _setHiddenForReuse:]`), which ends the editing before `prepareForReuse` is called and saved half a name. So the field tells of its end while
+  its tile is hidden (`TileNameField.onTaken`), `prepareForReuse` asks too, and `IconViewController.nameLosesTile` → `goOnRenaming` goes on: in the tile that shows the file now, else in a
+  field of its own at the file's place in the grid (`tilelessName`, moved along by `placeTilelessName`), so the user can scroll away, type on and come back.
   ⌘O / ⌘↓ / double-click open through `file.open`, as in the list (Return renames since F1).
 - **Icon size:** the slider at the right of the status bar (a `statusItems` contribution, `status.icon-size`, only while the active pane shows icons;
   32–256 pt, default 64 like Finder) + View ▸ Make Icons Bigger / Smaller (±16). One value for the whole app, remembered in settings namespace
@@ -1174,6 +1238,12 @@ grey while the window is inactive).
   e2e-only commands: `icon-view.bench-scroll` (a scripted top-to-bottom scroll on the display link, falling back to a 60 Hz timer when the
   display is asleep, recording frame intervals into `bench`), `icon-view.scroll-to-end` / `icon-view.scroll-to-start`. Never ask the app for `state`
   *while* measuring — a state answer lists every name and costs the main thread real time.
+- **A file that is written to changes its own tile only (X28).** While the files and their order stay the same (`ListDiff.between(…, maxStretch: 0)`), the grid and the gallery's strip
+  call `refresh(with:)` on the tiles whose entry changed — the text under the name and the picture, which stays until there is a new one (asked for half a second later, so a log that grows all
+  the time asks twice a second at most) — and leave the rest, the selection and a name that is being typed in that very tile alone. `reloadData()` makes every tile anew: an agent at work beside the
+  icons took twice the processor. It is for files that come, go or change places, and for a tab nobody sees (`isShown`): that one is made when it comes forward. URL → row is `PaneEntries.index`
+  (for a big folder it comes from the background; never a dictionary of the view's own), and the header's counts are made when the entries change, not on every selection. Test state
+  `reloads` / `refreshes` (`QuietTests.oneFileIsWrittenTo`).
 - **The grid never sits sideways (X24).** While the window's chrome moves (a terminal opens as the preview pane slides away, a pane is taken out
   of one split and put into another) a pane can for a moment have safe-area insets WIDER than itself — the owner's log: a pane 766 pt wide with
   insets of 210 and 1,236. `NSCollectionView` then gives itself a frame thousands of points to the left and **stays there** when the insets are
@@ -1357,7 +1427,16 @@ and the columns start over from the new folder when the pane leaves it (sidebar,
   its column's table and hands it to `InlineRename` (the browser draws names itself, so there is no cell field to turn editable). A column
   reloading under the field parks the session (`InlineRename.suspend`), puts the field back on its row and resumes it a turn later, after
   the browser has taken the keyboard for its column (resuming at once commits half a name). Return renames (Finder's); **⌘↓ / ⌘O open**.
+  A new folder's name waits until the browser has selected it (`showsThePane`, X28): it takes the keyboard for its column when it does, which ended the editing at once.
+  A rename that is parked asks whether the user is still there before it goes on (`PaneContext.mayEditName`, else `InlineRename.leave`: the name is kept).
+- **`NSBrowser` takes the keyboard for the column it reloads (X28, measured on macOS 27.2: `-[NSBrowser _itemBasedReloadColumn:]` calls `makeFirstResponder` itself), whoever has
+  it.** A selected file that was renamed or deleted from outside — what an agent does all day — took the keyboard from the terminal beside it, or from the address bar, and
+  made the files the active pane. So the window asks first: while the controller changes the browser (`applying`) `ColumnBrowser.mayTakeKeyboard` says no, unless the
+  browser has the keyboard already, or nobody has it and its pane is the active one (`BrowserWindow.makeFirstResponder`, beside the HTML preview's rule: a class has one
+  such override). `X28_ClickMapTests.theFilesChangeBehindTheUser`, in every view.
   The field starts right of the row's icon, its text exactly where the browser draws the name (measured: `rowIconInset`, `ColumnQuickLook.swift`).
+- **The selected rows are in sight when the view opens (X28)**: a browser that is made anew shows every column from its top; once it has a size `bringSelectionIntoSight` scrolls each
+  column to its selected row (another view before, a folder that read again after it was away).
 - **Quick Look** (Q1) needs no panel code here — but `NSBrowser` draws its rows itself, so the empty-body `QuickLookSource` conformance would
   find no `entry:` view: `ColumnQuickLook.swift` works the icon's frame out from the item's row in its column (`place(of:)`; a file in the column
   that lists it, the pane's folder in its parent's column; scrolled away = `.zero`, the panel fades). A Space in the middle of
@@ -1433,7 +1512,9 @@ slider, order 5) must sit AFTER it: the slider keeps the far-right place.
   `StatusFit.choose(bar:gap:widths:centerUsed:)` picks the longest wording that leaves the centre its minimum (200 pt; then the path may drop to a 120 pt floor before the disk text is hidden — whatever else the right region holds, the slider, stays), and the choice reaches every item as the
   environment value `statusWording` (`@Environment(\.statusWording)`: `.left` `.full/.short`, `.right` `.full/.short/.hidden`). **A new status item with a long and a
   short wording reads that value** (short forms: "7 items · 1 sel.", "412 GB free"); never compare the window width. The crumbs measure themselves the same way
-  (`CrumbFit.hiddenCount`, Core).
+  (`CrumbFit.hiddenCount`, Core). A hidden copy has `@Environment(\.statusIsMeasured)` = true: an item that holds an AppKit control draws only a placeholder of its
+  size there (the icon-size slider: one `NSSlider` per window, kept while it is out of sight), and the path row is ONE row that is refilled as the selection moves —
+  never `.id(target)`, which made every folder button twice for every arrow key (X28; why: "Keep controls, never remake them" in the rules of the road).
 - **Selection size** (`StatusBarModel`, per window, follows the pane through `ObservationLoop`): files are summed at once; up to 5,000 selected items it is inline,
   above that a `@concurrent` task after a 40 ms debounce, cancelled by the next change (⌘A on 100,000 items never stalls). The size is blank until the answer arrives:
   a NEW selection blanks it at once, so one selection's total is never drawn beside another's count (`features.status-bar.selection.current`).
@@ -1449,8 +1530,8 @@ slider, order 5) must sit AFTER it: the slider keeps the far-right place.
 - **View ▸ Hide Status Bar / Show Status Bar (⌘/, Finder's; command `view.toggle-status-bar`)** — one choice for every window, remembered in settings namespace
   `status-bar` = `{hidden}` (`StatusBarVisibility.shared`). A hidden bar costs nothing: the shell hides the accessory (`MainSplitViewController`, one `ObservationLoop`),
   `StatusBarView` builds no content and `StatusBarModel.stop()` ends the loop, the observers and any sum under way (`start()` on show reads everything again). A status
-  item contributed by another feature (the icon-size slider) goes with the bar, as in Finder. After a file operation only a window that is on screen
-  (`NSWindow.isVisible`) reads the free space again — the numbers are `VolumesStore`'s, shared, and a tab that comes forward becomes key and asks then.
+  item contributed by another feature (the icon-size slider) goes with the bar, as in Finder. After a file operation only a tab that shows
+  (`NSWindow.isShown`, X28) reads the free space again — the numbers are `VolumesStore`'s, shared, and a tab that comes forward becomes key and asks then.
 - **Tests.** Identifiers `status.left` / `status.crumbs` / `status.right` (groups labelled "Items and selection" / "Path of the selected item" / "Disk space" inside
   `statusbar`, labelled "Status bar"), `status.item-count`, `status.selection`, `status.selection-size` (the
   AX value is the SPOKEN text, "3,2 GB" without the brackets, plus "folders still being measured are not counted" while some are), `status.volume`, `status.crumb:<folder path>`,
@@ -1507,10 +1588,21 @@ results instead of its folder; Esc, an emptied field, Back or navigating away br
   additive sidebar seams came with it: `SidebarSectionContribution.hidesWhenEmpty` (header and all, while it has no rows; `isShown(in:)` says whether it is
   there — code that maps sections to the outline's header rows, like `SidebarE2EDrag`, skips the ones that are not) and `SidebarItem.isCurrent` (the row
   highlighted as current although it names no folder). Row ids `search.by-folder:<name>`.
+- **The field gives the keyboard back for good (X28, `ToolbarSearchField`).** `NSSearchToolbarItem.beginSearchInteraction()` means to hand its field the keyboard once the
+  field has opened; we hand it over at once (⌘F and typing on), so AppKit finds it in use, does nothing — and does it at the end of its NEXT animation, the one that
+  folds the field up: 0.2 s after Esc, a click on the files or on the terminal, the keyboard was in the search field again, once after every ⌘F (measured on 27.2.1:
+  `-[NSSearchToolbarItemView _postProcessForBeginningSearchInteraction]` → `selectText:`). What was typed for the terminal started a new search, and ⌥⌘1–4 were dead. So the
+  item's field is our own subclass: for 3 s after the user has left it, `selectText(_:)` does nothing until somebody asks for it again (`becomeFirstResponder`: ⌘F, a click, Tab;
+  or the magnifier, which shows the folded field: `viewDidUnhide`). It is set up like the one the item makes itself (alignment, scrollable, `sendsSearchStringImmediately`).
 - **Live results:** this app's own file operations search again (`FileJournal.didRecord` → `generation`); another app's changes reach the results through
   `SearchTreeWatcher` (one recursive FSEvents stream on the root while a walk scope is shown, folder-level events, 0.5 s): the hits that are gone leave the list
   (`SearchSession.dropVanished`, one `lstat` per hit, off the main thread). New files from elsewhere are not added until the next search; This Mac is not watched.
-- **Keyboard:** ⌫ over the last letter ends the search but keeps the keyboard in the field (the list that comes back would take it), so typing goes on there.
+- **Keyboard:** ⌫ over the last letter ends the search but keeps the keyboard in the field, so typing goes on there: a list that appears never takes it from who is typing
+  (`PaneContext.giveKeyboard(to:)`), and gets it when the user has left the field by then. (The field used to fetch it back for 0.2 s, also from who had just pressed Esc or
+  clicked into the files: X28.)
+- **The end of a search is over before a new view looks (X28):** `PaneViewController` calls `SearchStore.follow()` before it makes a pane's view. Observation loops run in no fixed
+  order, and a gallery that was made first found the hits still listed and nothing selected — so it selected the first hit, one time in three. Anything that hangs a state of
+  its own on `PaneEntries.setOverride` has the same duty.
 - **Narrow windows:** nothing in the results view may widen the window: the scope bar lets go of the folder count, the "Search in" label, S2's accessories and the
   skip switch (stack visibility priorities 100–400, below the window's 500), the folder's name in the first segment is shortened in the middle, the count lines
   truncate. The magnifier menu also holds the skip switch (`search.skip-heavy`), so it is a visible choice before anything is typed.
@@ -1583,7 +1675,7 @@ Packages and files in the selection are left out (the title counts the folders).
 
 - **Rules are Core** (`GroupBook`, a value type, 30+ tests in `GroupsTests`): a folder lives in ONE group (adding it to another moves it), `suggestedColor` rotates
   blue → orange → green… per parent, `uniqueName` ("New Group", "New Group 2"), a blank rename is ignored, `forget(trashed:)` / `apply(resolutions)` drop what is
-  gone — and a group the user emptied himself stays while one whose folders all vanished goes. `GroupMoves.rebase` = U1's rule for the paths a group keeps (the
+  gone — and a group the user emptied himself stays while one whose folders all vanished goes. A move is followed by U1's `PathMoveTable` (the
   innermost move wins, never a chain). `GroupFile` decodes leniently (a damaged group is dropped, an unknown colour is blue). `GroupViews.hidesHeldFolders` — list,
   icon and gallery hide the held folders, **the column view does not, on purpose** (G1 review): a column is a path to walk — the column that lists a folder must be
   able to select the one the next column shows (`ColumnPlan`), and opening a group's folder from the popover in column view selects it in its parent's column; a
@@ -1783,8 +1875,8 @@ A side button reaches the app in one of two forms, and **both** are Back / Forwa
 
 One local event monitor takes both **before any view**, so they work over the files, the sidebar, the toolbar, the bars and the preview
 pane: the split pane under the pointer (`SplitGridView.paneID(containing:)`), else the active pane; the pane becomes active and takes
-the keyboard (`PaneSwipe.go`, which does nothing at all while a sheet or a modal dialog is up). `go.back` / `go.forward` first END a
-name being typed in the files (it is kept, as in Finder) — whichever way they were asked for. Only browser windows (not Settings, Get Info, a sheet, a popover). Other button numbers are never guessed
+the keyboard (`PaneSwipe.go`, which does nothing at all while a sheet or a modal dialog is up). Going back or forward first ENDS a
+name being typed in the files (it is kept, as in Finder) — like every other way of going somewhere (`BrowserModel.onDeparture`, X28). Only browser windows (not Settings, Get Info, a sheet, a popover). Other button numbers are never guessed
 at: every extra-button event and swipe is written to the unified log (category `mouse`, debug) and, under e2e, to
 `features.navigation.mouse.log`. ⌘[ / ⌘] are the Go menu's, as before. In full screen the toolbar lives in a window of AppKit's own,
 so a press on it there is not ours.
@@ -1821,7 +1913,11 @@ order 44: one selected folder — the background menu stays Finder's short one, 
   an ancestor's only when `inherit` is on; with none, the default set, which lives on the home key, is **derived** (Terminal + whichever of Xcode, Visual
   Studio Code, Fork, Tower `urlForApplication(withBundleIdentifier:)` finds — never a hard-coded path) and never saved. The set resolves for the PANE's
   folder; "show when" is evaluated against the TARGET's names (Xcode only where there is a `*.xcodeproj` / `*.xcworkspace` / `Package.swift`; the folder
-  is read off the main thread by `LauncherNames`, which hands back only WHICH patterns matched — `LauncherGlob.matched`, one pass; the names never reach the main actor, so a 100,000-file folder costs milliseconds and L1's main-thread budgets hold; re-read when the pane's entries change); ⌥N counts the SHOWN items whose app is installed.
+  is read off the main thread by `LauncherNames`, which hands back only WHICH patterns matched — `LauncherGlob.matched`, one pass; the names never reach the main actor, so a 100,000-file folder costs milliseconds and L1's main-thread budgets hold; re-read when the pane's entries change, at most twice a second); ⌥N counts the SHOWN items whose app is installed.
+- **What a folder holds is remembered per folder, not in one shared table (X28, Core `LauncherFits` / `LauncherFolderFit`)**: a bar holds the answers of the folder it
+  shows and follows only those; the store forgets the 65th folder without any bar noticing. And **a bar keeps its buttons**: `LauncherBarView.rebuild` refills the ones it has
+  and hides the spare ones. `features.launcher.work` = `{folderReads, rebuilds}` (neither grows while nothing happens), e2e-only command `launcher.e2e-rebuild` = a thousand
+  refills of the bar in front (`X28_QuietTests.rebuildsCostNoMemory`).
 - **The sheet** (`LauncherSetupSheet`, a standard `presentAsSheet`; identifiers `launcher.*`): "Apps for “<folder>”", the origin line, radios "Same as
   <inherited folder> (…)" / "Custom apps for this folder", "Reset to Inherited", a table (App · Show when · Keys: ⌥N), Add App…,
   Add Command… (an inline row: name + one-line command), Remove, "Use in all subfolders of …", Cancel (Esc) / Save (Return). Reorder by dragging a row,
@@ -1930,13 +2026,30 @@ a caller says another), a view takes its own `PaneContext`.
   and the strip. The ✕ of a pane never activates it (closing an inactive pane keeps the active one). `BrowserModel.activatePane` is the
   only state change; whoever activates by keyboard also gives the pane the keyboard (`SplitActions.activate`). After the grid is rebuilt
   (a layout change moves views, and AppKit drops the first responder with them) `onRearranged` gives the keyboard back to the active pane.
+  **A press always brings the keyboard, too (X28)** — also in the pane that is the active one already, and in a tab with one pane: the keyboard may be in the
+  search field, the address bar, a PDF, another shell, or with nobody, and most of a pane (its strip, the launcher bar, the rim of a shell, an empty folder's
+  message) takes it from none of them by itself. Once the press has been handled `PaneViewController.takeKeyboard` asks Core's `PanePress`: only a press on a CONTROL
+  (`NSView.isPartOfControl`) of the pane that was active anyway leaves a text that is being typed alone. A pane view with several parts says which one was pressed
+  (`FocusableContent.focusPart(containing:)`: a terminal's shells). ⌥⌘1–4 and ⌥⌘← / → work while a text is being typed as well: they end it, as the press does.
+  `X28_ClickMapTests` presses a grid of points over both panes in every view, from the other pane and from outside, and lists every one that missed.
 - **The active pane and the keyboard never part.** (1) The pane the keyboard goes into becomes the active one: the grid observes
   `NSWindow.firstResponder` (`SplitGridView.onKeyboardMoved` → `activatePane`) — a Full Keyboard Access Tab walk, VoiceOver, any
   `makeFirstResponder`. Not while the window is being put on screen (`isVisible` is still false when AppKit picks a first key view of its
-  own — that would undo the restored active pane). (2) **A pane view takes the keyboard in `viewDidAppear` only when it is the active pane's**
+  own — that would undo the restored active pane). (2) **A pane view takes the keyboard in `viewDidAppear` only when it is the active pane's** — it calls `context.giveKeyboard(to:)`
   (`PaneContext.isActivePane`; list, icon, column and gallery views do) — a new view kind must do the same, or a pane that appears steals
-  the keyboard, and with (1) the active pane. (3) A layout change or closing a pane first ends a text field being edited in the grid
-  (`SplitActions.finishEditing`: the rename field commits, as a click elsewhere would) — the rebuild would drop the typed name.
+  the keyboard, and with (1) the active pane. **Nor does it take it from somebody who is typing, in whatever text field of the window** (`WindowContext.isTyping`: the address bar, the
+  search field, a file's name; X28): a view also appears by itself — a folder an agent renames, deletes or writes anew is "no longer exists" for a moment and then a list again, and that list
+  took the keyboard from whoever was typing an address; and AppKit says `viewDidAppear` again, a turn later, for every view the grid only put into another place. (3) A layout the user
+  chooses, or a pane they close, first ends a text field being edited in the grid
+  (`SplitActions.finishEditing`: the rename field commits, as a click elsewhere would) — the rebuild would drop the typed name. A pane that goes BY ITSELF (its shell ended) does not: the
+  name goes on in its new place (`SplitGridView.apply` parks it round the rebuild; X28).
+  (4) **Nobody never has it for long (X28)**: when the view with the keyboard leaves the window, or a field ends and AppKit finds no next one, the window itself is the
+  first responder and every key goes nowhere. The grid sees that too, looks again after 0.1 s and gives it to the active pane (`SplitGridView.keyboardMayBeLost` →
+  `onKeyboardLost`; `features.split.keyboardRescues` counts them, the e2e command `split.e2e-keyboard-to-nobody` makes one). It is the net, not the way: who ends a
+  field still says who is next. (5) **Who goes somewhere is in the files (X28)**: Back, Forward, Up, a row or a tag of the sidebar, a crumb or the Go menu while the search field,
+  the address bar or the preview's title has the keyboard gives it to the files (`BrowserModel.journeys`, read by `PaneAreaViewController`); so does choosing another view. A folder that changed under the pane is not a
+  journey: `replace: true` (vanished, ejected), `followMoves`, `byUser: false` (the terminal's `cd` beside it) and a view the folder remembers (`setViewMode(…, remembered: true)`)
+  take nothing from who is typing.
 - **Keys — none is Finder's, none collides with another command here** (verified against the registry): **⌃⌘1 / 2 / 3 / 4** Single / Split
   Right / Split Down / Four Panes (⌘1–4 are the views, ⌥1–9 the launcher; ⌃ + ⌘ is the pair Finder leaves alone), **Tab / ⇧Tab** next /
   previous pane (the dual-pane file managers' key — ForkLift, Commander One, Total Commander; a hidden shortcut, **never a menu key
@@ -1966,7 +2079,8 @@ a caller says another), a view takes its own `PaneContext`.
   (P1's rule). `SplitViewTests.previewFollowsTheActivePane` proves all of it.
 - **Test state** `features.split` = `{ layout, paneCount, active (1…4), sizes {col,row} (the tab's), gridSizes (the grid's), panes [{ number, id,
   active, path, frame (window coordinates, top-left) }], dividers [{ axis, share, x, yFromTop, lineOffset }], windowMinSize, activeMarkVisible,
-  activeMarkColor, keyboardPane (1…4 = the pane the first responder is in, 0 = none), fullKeyboardAccess }`. Two e2e-only commands (a launch
+  activeMarkColor, keyboardPane (1…4 = the pane the first responder is in, 0 = none), fullKeyboardAccess, firstResponder (its class), keyboardMoves (how often the keyboard
+  went from one view to another), lastPress { hit (the views from the pressed one up), pane, wasActive, keyboardWasIn } }`; `panes[].visible` is the part of `frame` the bars leave free. Two e2e-only commands (a launch
   argument cannot switch Full Keyboard Access on — `-AppleKeyboardUIMode` never reaches `NSApp.isFullKeyboardAccessEnabled`):
   `split.e2e-full-keyboard-access` toggles what `tabWalksControls` answers, `split.e2e-keyboard-to-next-pane` moves the first responder into
   the next pane WITHOUT activating it (what a Tab walk does).
@@ -2164,9 +2278,11 @@ Ported from Hap's E14.5 / Q2.4 (logic and wording, not code). All the rules are 
   delete is `model.followTrashed([goneFolder])` (every pane inside the dead tree goes to the folder above it, and the dead places leave the
   histories, so Back never returns into one), a lost disk is `navigate(…, replace: true)` home. A glass-capsule notice says "“X” was moved or deleted" /
   "Followed “X” to “Y”" (5 s, VoiceOver announcement; `glassEffect`; ONE line, a long name loses its middle; centred in the overlay's SAFE AREA — the file area the sidebar and the preview pane leave — not in the window); a delete names the folder that went (`VanishedFolder.goneFolder`: the first one below the
-  survivor — a pane deep inside a deleted tree says the tree's name), a rename the pane's own folder. In a split tab a pane deep inside a folder
-  that another pane shows follows THAT folder's rename too (the identities of all the window's panes are asked about the folder that went),
-  whichever pane's settle ends first. A folder that is back by the end of the settle (an atomic save, `git checkout`, an
+  survivor — a pane deep inside a deleted tree says the tree's name), a rename the folder that got another name. **That may be any folder above the pane's**: the
+  identities of all of them are remembered (`VanishedFolder.identities(of:)`, up to the root of the disk but without it — every disk's root has the same inode), so a tab in
+  `app/src` stays there when `app` is renamed in a terminal (X28; it was thrown out to the folder above `app`, its history with it), and **everything else that is remembered by path goes
+  along** — the folder's view, its order, its "Open here" apps, setups saved in it, the folder new windows open in (`FollowMoves.announce`, above): only the panes did, and a folder that
+  was renamed in the app and got its old name back in a terminal had lost all of it. A folder that is back by the end of the settle (an atomic save, `git checkout`, an
   undo) stays: its listing is read afresh, at most once per 10 s per folder (a second time inside those 10 s is looked at again when they are over, never dropped). Not-gone errors (EPERM…) never move the pane. The column view
   never moves a pane away from a vanished folder itself: its `leaveVanishedFolder` (V2) only makes the pane's listing look again. Test state `features.vanished` = `{steps, settling, identified, identityReads, heldForMoves, notices, noticeOnScreen}` (a folder that came back is another folder: its identity is read again, so a later rename of it is still followed).
 - e2e: `Tests/E2ETests/R1_AtHomeTests.swift` (every case above, plus pictures `docs/screenshots/R1-*.png`, light and dark). `chmod 000` is the real EACCES
@@ -2249,8 +2365,9 @@ window on the folder, the app notices, asks Finder (Apple events) which folder i
   OLD window key again — measured 180 ms after the taken window had become key, with the taken window on the other display left inactive. For 2 s
   after a takeover (`TakeoverFocus.keep`, from `WindowManager.takePlace` and for a window that already showed the folder) the taken window gets the
   focus back whenever it resigns key while the event at hand is no click and no key press, or when the app becomes active / the Space changes
-  while it is not key. A window the user clicks (mouse-down, or the mouse-up of a menu pick) or picks with the keyboard — event no older than 0.5 s,
-  `NSApp.currentEvent` is stale when a Space switch posts the notification — is never taken back; a closed or minimised one is left alone, and so is a
+  while it is not key. A window the user clicks (mouse-down, or the mouse-up of a menu pick) or picks with the keyboard — an event handled within the last 0.5 s
+  (when it was HANDLED counts, not when it was made: on a busy main thread a click is older than that before anybody sees it, and its window was taken away from the user,
+  X28; Core `FocusGuardRules.isUsersDoing`), `NSApp.currentEvent` is stale when a Space switch posts the notification — is never taken back; a closed or minimised one is left alone, and so is a
   focus that went to a sheet, an alert or modal loop, Settings or a Quick Look panel (only a key window that is another browser window is taken back
   from). `keep` returns at once under e2e (review): a hand check (two displays, the old window on another Space of the other display).
   Review (X9): a minimised window that already shows the folder is deminiaturised. **A folder that cannot be opened here leaves Finder's window as it is** (X10; X9 closed first and handed the folder back to
@@ -2634,7 +2751,7 @@ the preview pane's "Size" row of a folder (P1's `previewInfoRows` seam). **There
 - **Who asks:** nobody calls "measure this". `FolderSizeDemandController` (one hidden `overlays` controller per window, an `ObservationLoop`) tells the store what its window
   wants — the selected folders (200 at a time among the first 4,000 selected; the next ones follow as answers come in) and the folder the disk card names, and with Show Folder Sizes on the folders of each list pane that are on screen (`ListViewHandle.visibleEntries()`,
   re-read when `ListViewHooks.visibleRowsDidChange` is posted by a scroll / resize / new entries) plus, while sorted by Size, all its folders — and withdraws it all while the window is
-  closed or minimised. **The preview pane's row** (`FolderSizeFeature.previewText`, wording in Core `FolderSizeText.previewRow`) reads the store inside the pane's SwiftUI body —
+  closed or minimised or its tab is behind another one (`NSWindow.isShown`; until X28 a tab in the background kept its project measured and watched: a dozen tabs, a dozen walks). **The preview pane's row** (`FolderSizeFeature.previewText`, wording in Core `FolderSizeText.previewRow`) reads the store inside the pane's SwiftUI body —
   `version` and `progress` are observed, so it says "Calculating… 1.2 GB" while a long walk runs and follows every later change; the folder the pane describes (the one
   selected in the active pane, else the pane's own) is already wanted by its window. Anyone else reads `FolderSizeStore.shared.snapshot(of: url)` the same way (or observes
   `didChange`). The status bar's `requestMeasurement` is deliberately not implemented: what it would ask for is the selection, which its window already wants (and drops when
@@ -2650,8 +2767,10 @@ the preview pane's "Size" row of a folder (P1's `previewInfoRows` seam). **There
   as in L1. While answers come in `FolderSizeCoordinator` re-sorts at most once per `FolderSizePolicy.sortInterval` (≥ 0.4 s, 2.5 s at 100,000 entries) so rows move in steps.
 - **Live:** `FolderSizeWatcher` is one recursive FSEvents stream (file-level events with paths, 0.4 s latency) per watched root — the folders of the active pane and of every list pane while
   sizes are on, never a volume's root, mapped back from `/private/…` to the spelling the app uses; a batch invalidates only the changed folders and their ancestors, and
-  `FileJournal.didRecord` (our own copies, moves, trashes) does the same at once. A brand-new stream is blind for ~0.7 s: `features["folder-size"].watch.live` lists the roots that are past it
-  (an e2e waits for it before changing a folder). Lost events (`MustScanSubDirs`, dropped) invalidate everything under the root.
+  `FileJournal.didRecord` (our own copies, moves, trashes) does the same at once. **A batch is reduced on the watcher's queue** (X28, Core `MeasuredFolders`): thousands of changed
+  folders become the few measured ones they lie in, each once, and the main thread hears of those only (or of nothing) — walking 4,000 folders up to `/` there held it 0.3 s, with a
+  batch every 0.4 s during an install. Paths are read as text (`PathUtil.upwards`), never `URL(fileURLWithPath:)` per path, which asks the disk. A brand-new stream is blind for ~0.7 s: `features["folder-size"].watch.live` lists the roots that are past it
+  (an e2e waits for it before changing a folder). Lost events (`MustScanSubDirs`, dropped) invalidate every measured folder under the root.
   **Make, start and stop the stream on the watcher's queue**: those FSEvents calls wait for `fseventsd` and held the main thread up to 323 ms on a busy Mac.
 - **Disk card seams** (`Features/Volumes/DiskCardSeams.swift`, additive in SB1's `DiskCardView`): `bar(context, volume) → AnyView?` replaces the stock gauge, `footer(context, volume) → AnyView?`
   adds rows under the caption. FS1's bar is a 6 pt capsule — system accent for what is used, a light system blue for the folder's slice (the legend says "Light blue", whatever the accent is), `.quaternary` track, **no hex**; the slice is
@@ -2726,7 +2845,8 @@ says source code / plain text, else the info card stays. A folder, a package and
   `NSTextStorage` / `NSLayoutManager` / `NSTextContainer` stack — `NSTextTable` / `NSTextBlock` and the ruler need the old stack): system fonts and colours that follow
   light / dark / Increase Contrast with no CSS, selection and ⌘A / ⌘C / the find bar / Look Up / VoiceOver for free, no web process or JavaScript engine to lock down, no
   network stack, instant (a 1 MB log is on screen in 0.2 s), and the test state can read exactly what is drawn. Never move it to a web view: "no scripts, no remote content" is
-  true here by construction. `MarkdownParser` (Core) turns `AttributedString(markdown:)` into a `MarkdownBlock` tree (nesting capped at 24); `MarkdownRenderer` styles it
+  true here by construction. (The renderer's `deinit` takes the text view's `textSelectionManager` away: on macOS 27 it outlives its text otherwise, 18 KB for every file
+  stepped past, X28.) `MarkdownParser` (Core) turns `AttributedString(markdown:)` into a `MarkdownBlock` tree (nesting capped at 24); `MarkdownRenderer` styles it
   (headings, lists with real tab stops, ☐ / ☑ task items — Foundation does not parse `- [ ]`, `takeTaskMarker` does — `NSTextTable` tables, a rounded `NSTextBlock` for
   code with the block's own syntax colours, a bar for quotes). Images are **never loaded** (the alt text, "[Image: alt]"); raw HTML is shown as text; a text block needs
   `setContentWidth(100, .percentageValueType)` or it collapses to one character per line.
@@ -3089,7 +3209,8 @@ folder its shell is in, so splits, the session file and the pane header work on 
 
 - **A terminal pane shows no files** (`PaneState.listsFolder`). `BrowserModel.navigate` (not `replace:`), back / forward / up, view mode,
   sort, hidden files, search and tags asked of a terminal pane go to the file pane beside it (`TabState.filePane(near:)`; a tab of only
-  terminals gets a list on the left). `replace: true` (a vanished folder, an ejected disk) only relabels it. **Ask `listsFolder` before a
+  terminals gets a list on the left). `replace: true` (a vanished folder, an ejected disk) only relabels it. Its `PaneEntries` follow the folder's listing for that (`loadState`) but
+  have no `entries`: the files are not sorted for a pane that shows none (X28). **Ask `listsFolder` before a
   new feature treats the active pane as a folder view** (New Folder, Paste, the launcher bar and the folder view / sort memories do).
   A feature that keeps something under a pane id **before** it calls the model (the sidebar's tags and groups) asks
   `BrowserModel.revealFilePane(near:)` for the pane first: the model's own redirect comes too late for what was filed under a terminal.
@@ -3127,6 +3248,10 @@ folder its shell is in, so splits, the session file and the pane header work on 
   **⌘V with only a picture on the clipboard** (a screenshot) types nothing: a program that asked for bracketed pastes is sent an EMPTY
   one (`TerminalText.picturePaste`, what iTerm2 sends) and reads the picture itself — Claude Code attaches it, as for its own ⌃V
   (measured: an empty paste gives "[Image #1]"); anybody else is sent nothing. Text beside the picture is a paste of text. State `picturePastes`.
+- **A terminal that does not show is hardly painted** (X28, Core `ScreenDrawing`, used by `TerminalPaneView.setNeedsDisplay`). AppKit paints a tab behind another one like the one in
+  front: an agent at work there had every line drawn, 95 % of what it cost the app (twelve agents in twelve tabs: 64 % of a core before, 25 % now). A screen that does not show is painted at most
+  every 2 s (so ⇧⌘\'s overview is never older than that), and everything that was left out is painted in the turn it shows again. Its output is still read and parsed at
+  once — text, title and activity are never behind. State per terminal: `shown`, `painted` (the screen shows what the terminal holds), `paintings`.
 - **Preview** stays away while the tab has a terminal; ⇧⌘P brings it for that tab without changing the saved wish.
 - **SwiftTerm 1.21.0 is vendored** (`Vendor/SwiftTerm/Package.swift` says why: its Metal shader needs the separately downloaded Metal
   toolchain). Its sources are upstream's: do not edit or format them. Licence in `Resources/ThirdPartyNotices.txt`, copied by `make app`.
@@ -3225,8 +3350,11 @@ turn green till I open this tab." A chip shows the strongest `TerminalActivity` 
      `done` = finished-if-unseen, `idle` (start, or the user interrupted) = idle. It works through `ssh` too (the query and the answer pass).
   2. **The window title's first glyph** (`setTerminalTitle` → `titled`): Claude Code without the reports puts "✳" before the title while it rests and "◐ ◑" while it works
      (older builds a braille cell). It cannot say "blocked": the end of work counts as finished.
-  3. **What runs** (`observe(job:)`, asked whenever somebody looks): `.command` = a foreground job with the terminal as the shell set it up (`readsWholeLines`: a build, `sleep`) —
-     working for as long as it runs, however quiet; `.interactive` = a program that reads its own keys (raw mode: an editor, a pager, `ssh`, an agent that reports nothing) —
+  3. **What runs** (`observe(job:processor:)`, asked whenever somebody looks): `.command` = a foreground job with the terminal as the shell set it up (`readsWholeLines`: a build, a dev server) —
+     working **while it shows it** (X28): it began, printed for more than a moment (lines at most 1.5 s apart), or its process group used 15 % of a core (`ShellProcess.processorTime`, ended
+     children included) within the last **10 s**. After that it rests, and a line now and then does not wake it. (It used to be "for as long as it runs, however quiet": a dev server that
+     waits for requests — `ng serve` 0.1 %, `php artisan serve` 0 % — kept the tab and the chip spinning for days; so a silent `sleep 600` rests, too. Ended unseen it still turns green, and
+     closing it still asks: that question is `runningCommand`'s.) `.interactive` = a program that reads its own keys (raw mode: an editor, a pager, `ssh`, an agent that reports nothing) —
      working only while it has printed **on its own** for 1.5 s without a 1 s pause (never for the echo of a key, 0.4 s, nor for one redraw), done after 1.5 s of quiet.
 - **Finished** is a moment (`doneAt`) shown until the tab is looked at after it (`seen`): `TerminalSetupsModel.refresh` marks the shells of the tab in front as seen
   (`tabInFront`: the app is active and the tab shows in the focused window) BEFORE it reads their activity, so work that ends under the user's eyes is never green. A plain
@@ -3762,6 +3890,14 @@ the session, its own remembered frame. Q1's "no viewer of our own" is about Spac
 - **Expected failures are states, not crashes.** An unreadable or vanished folder is `PaneEntries.loadState = .message(…)`
   (plain words), never a `try!`.
 - **Never block the main thread** with file system work; use `@concurrent` / the directory service.
+- **`NSWindow.isVisible` is true for a tab behind another one** (measured on macOS 27: it is not ordered out). "Does the user see this tab?" is `NSWindow.isShown`, "tell me when that
+  changes" is `observeShown` (`Shell/ShownWindow.swift`, X28). Work that only the eye needs — painting, measuring, watching — asks it: the owner has a dozen tabs with an agent
+  in each. (`occlusionState` never says "visible" in the e2e VM: only for something that may just as well stand still.)
+- **Keep controls, never remake them in an update (X28).** AppKit leaves about 2.5 KB behind for every control that was in a window and is dropped — a button, a label, an image
+  view, a segmented control, a pop-up, a text view (`NSKeyValueDependency`, `NSKeyValueDependencyContext` and two blocks each, hanging on the WINDOW until it closes; measured
+  on macOS 27.2.1 with a bare `NSButton`). Once per click nobody notices; in an update path it is the app's memory. So a view that shows a changing list keeps its controls,
+  refills them and hides the spare ones (`LauncherBarView`, the preview pane's `KeptButtons`), and SwiftUI is never told that the same row is a new one (`.id(…)` on something that
+  changes with the selection makes every AppKit control in it anew). To see it: `heap <pid>` before and after a hundred times the same action, in the VM.
 - **Swift 6 strict concurrency stays clean** — no blanket `@unchecked Sendable`, no `nonisolated(unsafe)` unless the
   reason is in a comment (FSEvents' C callback and its box are the only ones).
 - **Never use `file://` strings built by hand**; use `URL(fileURLWithPath:)` and `PathUtil.normalize`.

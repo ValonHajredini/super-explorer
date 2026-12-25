@@ -66,6 +66,7 @@ final class TextPreviewViewController: NSViewController, PreviewRendering, NSTex
     /// the queue, or its result is dropped).
     isolated deinit {
         loadTask?.cancel()
+        if #available(macOS 27, *) { textView.textSelectionManager = nil }  // it outlives its text otherwise, 18 KB a file (measured, 27.2.1)
         Self.live -= 1
     }
 

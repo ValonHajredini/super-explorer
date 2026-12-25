@@ -63,7 +63,7 @@ final class SidebarFeature: Feature {
                     alert = ["title": current.title, "detail": current.detail, "buttons": current.buttons]
                 }
                 return [
-                    "collapsed": state.collapsed.sorted(), "sections": sections, "alert": alert,
+                    "collapsed": state.collapsed.sorted(), "sections": sections, "alert": alert, "rebuilds": state.rebuilds,
                     "button": AppServices.shared.windows.focused?.window.flatMap(SidebarToggleItemView.find(in:))?.report ?? [:],
                     "dropTargetsOpen": SidebarDropSeam.shared.handler != nil, "e2eDrag": SidebarE2EDrag.lastOutcome, "contextMenu": SidebarE2EDrag.contextMenuTitles
                 ] as [String: Any]

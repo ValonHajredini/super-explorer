@@ -116,9 +116,9 @@ final class GroupsStore {
 
     /// Folders went `from` → `to` (a move or rename, an undo's too: everything under them follows; the innermost move wins).
     /// `FollowMoves` (U1) calls it.
-    func followMoves(_ moves: [(from: String, to: String)]) {
-        guard !moves.isEmpty else { return }
-        if book.rebase({ GroupMoves.rebase($0, moves) }) { changed() }
+    func followMoves(_ moves: [PathMove]) {
+        let table = PathMoveTable(moves)
+        if book.rebase({ table.destination(of: $0) ?? $0 }) { changed() }
     }
 
     // MARK: following the disk

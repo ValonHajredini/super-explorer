@@ -260,8 +260,9 @@ Visual Studio Code ⌥5) cut "Add app" off: "show as icon".*
   Lane: `Features/TerminalSetups`, Core `Terminal/TerminalSetups`.
 
 ### TM5.2 · Live chips: a spinner while a setup is working, and Go to It
-- The user starts `php artisan serve` in a shell of a saved setup and sees the setup's chip spin — in every window — until the
-  command ends (Ctrl-C) and the spinner goes.
+- The user starts a command in a shell of a saved setup and sees the setup's chip spin — in every window — until the
+  command ends (Ctrl-C) and the spinner goes. (Since X28 only while the command shows that it works: `php artisan serve` waiting for
+  requests spun for days, which read as "stuck on an infinite refresh"; it now stops after ten quiet seconds.)
 - Clicking the chip of a setup that is open in another tab or window asks "“mybenpapi” is open in another tab.": Go to It brings that
   window forward and selects that tab; Open in New Tab opens it once more; Cancel does nothing. Clicking the chip of the tab you are in
   only gives its terminal the keyboard.
@@ -269,7 +270,8 @@ Visual Studio Code ⌥5) cut "Add app" off: "show as icon".*
 
 ### TM6 · A chip says what its terminal is doing: working, waiting for an answer, finished
 - An agent (Claude Code) that sits at its own prompt in a setup's terminal no longer makes the chip spin: the chip spins only while
-  something works — the agent, or a plain command such as a build. An editor, a pager or `ssh` that waits for keys does not spin.
+  something works — the agent, or a plain command such as a build. An editor, a pager or `ssh` that waits for keys does not spin, nor
+  (X28) a server that waits for requests.
 - While the agent has stopped to ask (a question, a permission) the chip is yellow with a question mark — in every window — and its
   tooltip says what is asked. It stays yellow until the question is answered.
 - When work ends in a tab the user is not looking at, the chip turns green with a check mark and stays green until that tab is in
@@ -548,6 +550,50 @@ pane layouts (Single Pane, Split Right, Split Down, Four Panes). Put them togeth
 - Choosing a line does what the buttons did: it switches the active pane's view or the tab's layout. ⌘1–4 and ⌃⌘1–4 work as before.
 - A window whose toolbar was customised before keeps its arrangement: the saved configuration is rewritten once, the new button taking the place of the old items.
 - Lane: `Features/ViewSwitch` (`ViewLayoutMenu`); the pure rewrite is Core `ToolbarConfigMigration`. The layout buttons' toolbar item is removed from `Features/SplitView`.
+
+### X28 · Quiet when nothing happens, and a click always lands
+*The owner said (25 December 2026): "Super Explorer is somehow stuck on an infinite refresh, and also sometimes when I select the terminal or
+the part of the files it is not making that window active; please check for mistakes and make it work smoother" — and "why is it taking so
+much memory" (39.5 GB, after some days with thirteen tabs).*
+- When nobody touches the app it does nothing: no core busy, the memory line stays where it is, however many tabs with an "Open here" bar are
+  open and however many folders were visited.
+- A tab or a footer chip spins while something in its terminal **works**: a command that has just begun, prints, or uses the processor. A server
+  that waits for requests stops spinning after ten seconds (closing it still asks). Work that ended while nobody looked still turns green.
+- One click anywhere in the files or in the terminal — a row, empty space, the strip on top, the launcher bar, the rim of a shell — makes that
+  part the active one and gives it the keyboard, whatever had it before: the other part, the search field, the address bar, the preview.
+- It stays there: after ⌘F the search field does not take the keyboard back from the files or the terminal. ⌥⌘1–4 and ⌥⌘← / → work from the
+  search field and the address bar, too, and whoever goes to a folder from there (Back, a row of the sidebar) can use the arrow keys at once.
+- A click that only comes back to the files (from the terminal, from another window) never starts renaming the item under it. Whoever clicks the
+  name of the selected file, or makes a new folder, and goes on to the terminal or the search field at once stays there: the name does not open behind them.
+- Files that change on their own — an agent renames or deletes the one that is selected, or the folder itself — never take the keyboard from the terminal, the
+  search field or the address bar (in the column view they did, every time; a folder that was renamed, deleted or written anew did in every view).
+- After Tab in a name that is being edited the name is kept and the arrow keys move through the files again (they were dead until a click).
+  A new folder's name opens for editing in the column view as well.
+- With nothing selected in the icon view, an arrow key selects the first item (↑ / ←: the last).
+- What gets selected can be seen: in the icon view, too, the files scroll to a name that is typed, a new folder, a pasted or renamed file and the
+  folder ⌘↑ comes from (they were selected out of sight, and a new folder's name could not be typed).
+- After a search or a look through another view the folder is exactly where it was, the same file selected (the icon view stood at the top, the list sometimes at an
+  old place, and the gallery sometimes had the first hit of the search selected instead). The file also stays in sight when a terminal opens beside the icons, the window
+  gets narrower or an agent adds files before it.
+- A file that was renamed in the list stays highlighted, and the arrow keys go on from it (they went to the top of the list).
+- A name that is refused because it is taken comes back with what was typed, also when the user had kept it by a click into the terminal.
+- A name that is being typed is never lost, and never lands on another file. However the user goes on — a click on another file, a folder or a tag in the sidebar, ⌘↑, another
+  view — it is kept (the list and the icon view threw it away, the gallery left its field open over the next folder). When something happens beside it — the terminal closes by itself, the
+  window gets wider, the user scrolls away — the field goes on with every letter (the icon view gave the name to another file).
+- A copy, an archive or a new name that is done only after the user has picked another file leaves that file selected; it used to jump to what had just arrived.
+- A folder that gets another name — in the app, from outside, while the user is in another folder — or is away for a moment shows the same file selected, in sight.
+- When a project's folder is renamed in a terminal, the tabs inside it stay where they are (they were thrown out to the folder above it), and its "Open here" apps, its view and order, its saved
+  terminal setups and "new windows open in" go with it, as after a rename in the app.
+- Going into a folder and back, opening a tab, and stepping through files with the preview open cost the app less, and leave next to nothing behind.
+- A tab behind another one costs next to nothing: the terminal in it is not painted all the time and its folder is not measured again and again.
+  The moment it comes forward it shows what happened meanwhile.
+- An install, a build or a checkout that writes thousands of files below an open project does not make the window stutter. A program that writes to a file beside the icons changes that file's
+  picture and size, not all of them each time (half the processor), and the picture no longer goes away until there is a new one.
+- Moving, renaming, trashing or undoing thousands of files does not freeze the app (after a move of 1,000 files it stood still for ten seconds), nor does scrolling through a folder of
+  more than 20,000 files (from there on every step took seconds). In every tab, not only the last eight, a colour given to a file in Finder shows by itself.
+- Lane: Core `LauncherFits`, `MeasuredFolders`, `Observing/`, `PanePress`, `GridScroll`, `TagCache`, `FollowMoves/`, `VanishedFolder`, `Terminal/TerminalActivity`; `Features/Launcher`, `Features/SplitView`, `Features/Search`
+  (`ToolbarSearchField`), `Features/Volumes`, `Features/StatusBar`, `Features/Preview`, `Features/Terminal` (Core `Terminal/ScreenDrawing`),
+  `Features/FolderSize`, `Features/FileOps` (`Arrivals`, `InlineRename`), `Shell/ShownWindow`.
 
 ---
 

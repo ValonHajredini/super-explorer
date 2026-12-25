@@ -317,6 +317,9 @@ struct IconViewTests {
             try await app.waitForGrid("the tile shows the new name") { $0["tiles"].array.contains { $0["name"].string == "renamed.txt" } }
             try await app.key("cmd+o")
             try await app.waitUntil("the file was opened") { $0.opened == [fx.path("renamed.txt")] }
+            // (the new name sorts to the end, and the grid went there with it: X28)
+            #expect(try await app.command("icon-view.scroll-to-start"))
+            try await app.waitForGrid("at the top again") { ($0["scrollY"].double ?? 1) <= 0 }
             try await app.click(identifier: Self.entry(fx, "Folder"))
             try await app.key("cmd+down")
             try await app.waitUntil("⌘↓ entered the folder") { $0.pane.path == fx.path("Folder") }

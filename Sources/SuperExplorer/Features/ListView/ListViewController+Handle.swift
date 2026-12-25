@@ -27,9 +27,12 @@ extension ListViewController: ListViewHandle {
             if let url = newValue.topEntry, let row = row(of: url) {
                 y = table.rect(ofRow: row).minY + newValue.topOffset - topInset
             }
-            let maxY = max(-topInset, table.bounds.height - scrollView.contentView.bounds.height + scrollView.contentInsets.bottom)
-            scrollView.contentView.scroll(to: NSPoint(x: scrollView.contentView.bounds.minX, y: min(max(y, -topInset), maxY)))
-            scrollView.reflectScrolledClipView(scrollView.contentView)
+            // no further than the clip view itself goes: it knows of the header, the bars and a scroll bar that takes room (X28: at the end of a
+            // list the place that came back was off by the height of that bar)
+            let clip = scrollView.contentView
+            let wanted = NSRect(origin: NSPoint(x: clip.bounds.minX, y: max(y, -topInset)), size: clip.bounds.size)
+            clip.scroll(to: NSPoint(x: clip.bounds.minX, y: clip.constrainBoundsRect(wanted).minY))
+            scrollView.reflectScrolledClipView(clip)
         }
     }
 
@@ -113,7 +116,9 @@ extension ListViewController: ScrollStateful {
     /// Where the list is scrolled, as the model keeps it with the history entry the pane is leaving (`scrollState` in N1's terms:
     /// `offset` is how far the top row lies BELOW the top edge, so it is `-topOffset`).
     func saveScrollState() -> ScrollState? {
-        guard !entries.isEmpty else { return nil }
+        guard appliedPath == context.pane.path else { return nil }
+        if case .state(let saved) = waitingScroll { return saved }  // never got to where it was left
+        guard !entries.isEmpty, hasRoom else { return nil }
         let s = scrollState
         return ScrollState(viewMode: "list", anchor: s.topEntry, offset: -s.topOffset, y: s.offsetY)
     }
@@ -127,6 +132,29 @@ extension ListViewController: ScrollStateful {
             if let first = table.selectedRowIndexes.first { table.scrollRowToVisible(first) }
         case .state(let saved):
             scrollState = ListScrollState(topEntry: saved.anchor, topOffset: -saved.offset, offsetY: saved.y)
+        }
+    }
+
+    /// Is there room for a row between the header and the bars below?
+    var hasRoom: Bool {
+        let clip = scrollView.contentView
+        return clip.window != nil && clip.bounds.height - topInset - scrollView.contentInsets.bottom >= table.rowHeight
+    }
+
+    /// The list was filled before it had a size (it is made anew after a search or another view, X28): its first scroll comes with the first
+    /// layout — and again a turn later, because the insets (the header, the toolbar, the bars) come in a second round of it.
+    func applyWaitingScroll() {
+        guard let step = waitingScroll, hasRoom else { return }
+        applyScroll(step)
+        guard !waitingScrollEnds else { return }
+        waitingScrollEnds = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            waitingScrollEnds = false
+            guard let step = waitingScroll else { return }
+            waitingScroll = nil
+            applyScroll(step)
+            visibleRowsMayHaveChanged()
         }
     }
 }

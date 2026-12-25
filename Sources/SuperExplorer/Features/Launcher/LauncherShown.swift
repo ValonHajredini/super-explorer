@@ -16,20 +16,23 @@ struct LauncherShown {
     var resolved: LauncherResolved
     /// The items that fit `target` and can run, in order — ⌥N is the Nth.
     var entries: [Entry]
+    /// What `target` holds, when an item asks about it (nil = no condition, the folder is never read). A bar keeps it while it shows
+    /// the folder, so it is not forgotten (`LauncherFits`).
+    var fit: LauncherFolderFit?
 
-    /// Reads `LauncherStore` state (sets, defaults, names), so a caller inside an observation loop follows every change to it.
+    /// Reads `LauncherStore` state (sets, defaults) and what this one folder holds, so a caller inside an observation loop follows every
+    /// change to them.
     @MainActor
     static func current(pane: PaneState, selection: [FileEntry], store: LauncherStore = .shared) -> LauncherShown {
         let target = LauncherRules.launchTarget(folder: pane.path, selection: selection)
         let resolved = store.resolved(for: pane.path)
-        let conditional = LauncherRules.needsNames(resolved.items)
-        let matched = conditional ? store.matched(in: target) : []
-        let entries = LauncherRules.visible(resolved.items, matched: matched).compactMap { item -> Entry? in
+        let fit = LauncherRules.needsNames(resolved.items) ? store.fits.fit(for: target) : nil
+        let entries = LauncherRules.visible(resolved.items, matched: fit?.matched ?? []).compactMap { item -> Entry? in
             if item.isCommand { return Entry(item: item, app: nil) }
             guard let app = LauncherApps.shared.app(for: item) else { return nil }
             return Entry(item: item, app: app)
         }
-        return LauncherShown(target: target, resolved: resolved, entries: entries)
+        return LauncherShown(target: target, resolved: resolved, entries: entries, fit: fit)
     }
 
     @MainActor

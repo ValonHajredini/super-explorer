@@ -13,14 +13,19 @@ import SuperExplorerCore
 /// **A narrow pane** (a split tab's panes go down to 240 pt): the bar gives way like a toolbar and never clips — the origin text is
 /// cut, then leaves; the buttons that still carry a name lose it (icons only); the ones that still do not fit move into a » menu. The order is
 /// `LauncherBarFit` (Core, unit-tested); `layoutRow` measures the pieces and places what it says.
+///
+/// **The buttons are kept** (X28): a folder with other apps changes what they show, and the ones it has no use for are hidden. Never make
+/// them anew: AppKit keeps some 2.5 KB for every control that was in a window and is dropped, until that window goes (macOS 27).
 final class LauncherBarView: NSView {
     private let context: PaneContext
     private let titleLabel = NSTextField(labelWithString: String(localized: "Open here"))
     private let originLabel = NSTextField(labelWithString: "")
     private let row = LauncherRowView()
     private let overflowButton = OverflowButton()
+    /// Every app button this bar has made, in the order they stand; the first `chipButtons.count` of them show an app, the rest wait hidden.
+    private var madeButtons: [ChipButton] = []
     private var chipButtons: [ChipButton] = []
-    private var addButton: NSButton?
+    private let addButton = NSButton(title: "", target: nil, action: nil)
     /// What the buttons measure with their names and as icons alone (taken when they are built).
     private var chipWidths: [(full: CGFloat, icon: CGFloat)] = []
     private var addWidths: (full: CGFloat, icon: CGFloat) = (0, 0)
@@ -31,9 +36,9 @@ final class LauncherBarView: NSView {
     private var entriesLoop: ObservationLoop?
     /// What the buttons were built for: the bar is rebuilt only when this changes (a selection that stays on the same folder is not a change).
     private var builtSignature = ""
-    private var lastTarget: URL?
-    /// The patterns the shown set's conditions ask about (none = nothing conditional, the folder is never read).
-    private var patterns: Set<String> = []
+    /// What the folder the bar opens holds, when the shown set asks about it (nil = nothing conditional, the folder is never read).
+    /// The bar follows only this one folder's answers, and holding them keeps them from being forgotten (X28).
+    private var fit: LauncherFolderFit?
 
     private static let chipHeight: CGFloat = 24
     /// As high as the bar has always been: a button and 2 pt above and below it.
@@ -69,9 +74,19 @@ final class LauncherBarView: NSView {
         overflowButton.menuProvider = { [weak self] in self?.overflowMenu() }
         overflowButton.isHidden = true
 
+        addButton.target = self
+        addButton.action = #selector(addApp)
+        addButton.bezelStyle = .accessoryBarAction
+        addButton.controlSize = .small
+        addButton.image = NSImage(systemSymbolName: "plus", accessibilityDescription: nil)?.withSymbolConfiguration(.init(pointSize: 11, weight: .semibold))
+        addButton.attributedTitle = Self.title(String(localized: "Add app"), hint: nil)
+        addButton.launcherLabel(String(localized: "Add app"))
+        addButton.launcherIdentifier("launcher.add")
+        addWidths = Self.measure(addButton, showsName: true)
+
         // the row's pieces are placed by hand (`layoutRow`): which of them show depends on the width
         row.onLayout = { [weak self] in self?.layoutRow() }
-        for view in [titleLabel, originLabel, overflowButton] as [NSView] { row.addSubview(view) }
+        for view in [titleLabel, addButton, originLabel, overflowButton] as [NSView] { row.addSubview(view) }
         row.translatesAutoresizingMaskIntoConstraints = false
         addSubview(row)
 
@@ -129,69 +144,84 @@ final class LauncherBarView: NSView {
         if isHidden != hidden { isHidden = hidden }
         guard !hidden else { return }
 
-        let store = LauncherStore.shared
         let shown = LauncherShown.current(pane: pane, model: context.model)
-        patterns = LauncherRules.patterns(of: shown.resolved.items)
-        // the folder is read (off the main thread) when the target changes and when a condition appears that was never checked there
-        if lastTarget != shown.target || !store.covers(patterns, in: shown.target) {
-            lastTarget = shown.target
-            if !patterns.isEmpty { store.refreshFit(in: shown.target, patterns: patterns) }
-        }
+        follow(shown.fit, patterns: LauncherRules.patterns(of: shown.resolved.items))
 
         let origin = LauncherOrigin.label(for: pane.path.path, resolved: shown.resolved, rootName: String(localized: "Macintosh HD"))
         let signature = shown.entries.map { "\($0.item.id)|\($0.app?.url.path ?? "")|\($0.title)" }.joined(separator: "\n")
             + "\n#\(pane.path.path)\n#\(origin.text)"
         guard signature != builtSignature else { return }
         builtSignature = signature
-        rebuild(shown: shown, origin: origin, folder: pane.path)
+        rebuild(shown.entries, origin: origin, folder: pane.path)
+    }
+
+    /// The folder is read (off the main thread) when the bar comes to it — again when it was read before, it may have changed since —
+    /// and when a condition appears that was never checked there. Nothing else asks for a read here, so a bar at rest asks for none.
+    private func follow(_ next: LauncherFolderFit?, patterns: Set<String>) {
+        let arrived = fit !== next
+        fit = next
+        guard let next else { return }
+        let fits = LauncherStore.shared.fits
+        if arrived, next.covers(patterns) { fits.readAgain(next) } else { fits.want(patterns, in: next) }
     }
 
     /// The pane's listing changed: a project file may have appeared or gone, so the conditions are checked again.
     private func entriesChanged() {
-        guard !patterns.isEmpty, let target = lastTarget else { return }
-        LauncherStore.shared.refreshFit(in: target, patterns: patterns)
+        if let fit { LauncherStore.shared.fits.readAgain(fit) }
     }
 
-    private func rebuild(shown: LauncherShown, origin: LauncherOrigin, folder: URL) {
-        for view in chipButtons as [NSView] + [addButton].compactMap({ $0 }) { view.removeFromSuperview() }
-        chipButtons = []
-        chipWidths = []
+    /// How often a bar changed what its buttons show, all bars together (the test driver: a bar at rest never does).
+    private(set) static var rebuilds = 0
+
+    /// Fill the buttons anew `count` times, each on a turn of its own so that it is laid out and drawn like a real change (the test
+    /// driver: a change leaves no memory behind). Every other time without the last app, as in a folder where its condition is not met.
+    func e2eRebuild(_ count: Int) {
+        guard let pane = context.model.pane(context.paneID) else { return }
+        let shown = LauncherShown.current(pane: pane, model: context.model)
+        let entries = count % 2 == 1 ? Array(shown.entries.dropLast()) : shown.entries
+        rebuild(entries, origin: LauncherOrigin.label(for: pane.path.path, resolved: shown.resolved, rootName: String(localized: "Macintosh HD")), folder: pane.path)
+        guard count > 0 else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.002) { [weak self] in self?.e2eRebuild(count - 1) }
+    }
+
+    /// The button at a place of the bar: the one that is there already, else a new one.
+    private func button(at index: Int) -> ChipButton {
+        if madeButtons.indices.contains(index) { return madeButtons[index] }
+        let chip = ChipButton(frame: .zero)
+        chip.bezelStyle = .accessoryBarAction
+        chip.controlSize = .small
+        chip.imageScaling = .scaleProportionallyDown
+        chip.target = self
+        chip.action = #selector(openWithChip(_:))
+        chip.menu = menu
+        madeButtons.append(chip)
+        // VoiceOver walks the row in the order of its views: the apps, then "Add app"
+        row.addSubview(chip, positioned: .below, relativeTo: addButton)
+        return chip
+    }
+
+    private func rebuild(_ entries: [LauncherShown.Entry], origin: LauncherOrigin, folder: URL) {
+        Self.rebuilds += 1
+        chipButtons = entries.indices.map(button(at:))
+        for spare in madeButtons.dropFirst(entries.count) where !spare.isHidden { spare.isHidden = true }
         let folderName = PathUtil.folderTitle(folder, rootName: String(localized: "Macintosh HD"))
-        for (index, entry) in shown.entries.enumerated() {
-            let chip = ChipButton(item: entry.item)
-            chip.bezelStyle = .accessoryBarAction
-            chip.controlSize = .small
+        chipWidths = zip(chipButtons, entries).enumerated().map { index, pair in
+            let (chip, entry) = pair
+            chip.item = entry.item
             chip.image = Self.icon(for: entry)
-            chip.imageScaling = .scaleProportionallyDown
             let hint = index < LauncherRules.shortcutCount ? "⌥\(index + 1)" : nil
             // an app is its icon (X26); its name and ⌥N are the tooltip and the VoiceOver label below
             if chip.showsName { chip.attributedTitle = Self.title(entry.title, hint: hint) } else { chip.title = "" }
-            chip.target = self
-            chip.action = #selector(openWithChip(_:))
             chip.toolTip = hint.map { String(localized: "Open “\(folderName)” in \(entry.title) (\($0))") }
                 ?? String(localized: "Open “\(folderName)” in \(entry.title)")
             chip.launcherLabel(String(localized: "Open here in \(entry.title)"))
-            if hint != nil {
-                chip.setAccessibilityHelp(String(localized: "Shortcut: Option \(index + 1)"))
-                chip.cell?.setAccessibilityHelp(String(localized: "Shortcut: Option \(index + 1)"))
-            }
+            let help = hint == nil ? nil : String(localized: "Shortcut: Option \(index + 1)")
+            chip.setAccessibilityHelp(help)
+            chip.cell?.setAccessibilityHelp(help)
             chip.launcherIdentifier("launcher.chip:\(entry.item.id)")
-            chip.menu = menu
-            chipWidths.append(Self.measure(chip, showsName: chip.showsName))
-            chipButtons.append(chip)
-            row.addSubview(chip)
+            return Self.measure(chip, showsName: chip.showsName)
         }
-        let add = NSButton(title: "", target: self, action: #selector(addApp))
-        add.bezelStyle = .accessoryBarAction
-        add.controlSize = .small
-        add.image = NSImage(systemSymbolName: "plus", accessibilityDescription: nil)?.withSymbolConfiguration(.init(pointSize: 11, weight: .semibold))
-        add.attributedTitle = Self.title(String(localized: "Add app"), hint: nil)
-        add.toolTip = String(localized: "Choose the apps for “\(folderName)”")
-        add.launcherLabel(String(localized: "Add app"))
-        add.launcherIdentifier("launcher.add")
-        addWidths = Self.measure(add, showsName: true)
-        addButton = add
-        row.addSubview(add)
+        addButton.toolTip = String(localized: "Choose the apps for “\(folderName)”")
 
         originText = origin.text
         originLabel.attributedStringValue = Self.originString(origin)
@@ -250,14 +280,12 @@ final class LauncherBarView: NSView {
             place(chip, width: width, height: Self.chipHeight)
             x += width + CGFloat(pieces.spacing)
         }
-        if let addButton {
-            show(addButton, plan.showsAdd)
-            if plan.showsAdd {
-                style(addButton)
-                let width = icons ? addWidths.icon : addWidths.full
-                place(addButton, width: width, height: Self.chipHeight)
-                x += width + CGFloat(pieces.spacing)
-            }
+        show(addButton, plan.showsAdd)
+        if plan.showsAdd {
+            style(addButton)
+            let width = icons ? addWidths.icon : addWidths.full
+            place(addButton, width: width, height: Self.chipHeight)
+            x += width + CGFloat(pieces.spacing)
         }
         show(overflowButton, plan.showsOverflow)
         if plan.showsOverflow { place(overflowButton, width: overflowWidth, height: Self.chipHeight) }
@@ -313,14 +341,14 @@ final class LauncherBarView: NSView {
     var fitState: [String: Any] {
         [
             "style": plan.style.rawValue, "width": Double(row.bounds.width),
-            "visible": chipButtons.prefix(plan.visibleChips).map(\.item.id),
-            "overflow": chipButtons.dropFirst(plan.visibleChips).map(\.item.id),
+            "visible": chipButtons.prefix(plan.visibleChips).compactMap(\.item?.id),
+            "overflow": chipButtons.dropFirst(plan.visibleChips).compactMap(\.item?.id),
             "addInBar": plan.showsAdd, "overflowShown": plan.showsOverflow, "originShown": plan.originWidth > 0, "titleShown": plan.showsTitle,
             // what each button shows and what a pointer resting on it says (X26: an app shows its icon alone)
             "buttons": chipButtons.prefix(plan.visibleChips).map { chip -> [String: Any] in
-                ["id": chip.item.id, "showsName": chip.imagePosition != .imageOnly, "width": Double(chip.frame.width), "toolTip": chip.toolTip ?? ""]
+                ["id": chip.item?.id ?? "", "showsName": chip.imagePosition != .imageOnly, "width": Double(chip.frame.width), "toolTip": chip.toolTip ?? ""]
             },
-            "addShowsName": addButton.map { $0.imagePosition != .imageOnly } ?? false,
+            "addShowsName": addButton.imagePosition != .imageOnly,
         ]
     }
 
@@ -359,8 +387,8 @@ final class LauncherBarView: NSView {
     // MARK: actions
 
     @objc private func openWithChip(_ sender: ChipButton) {
-        // the target is read now, not when the button was built: the selection may have changed since
-        open(itemID: sender.item.id)
+        // the target is read now, not when the button was filled: the selection may have changed since
+        if let item = sender.item { open(itemID: item.id) }
     }
 
     private func open(itemID: String) {
@@ -377,15 +405,10 @@ final class LauncherBarView: NSView {
     }
 
     private final class ChipButton: NSButton {
-        let item: LauncherItem
+        /// What the button opens now.
+        var item: LauncherItem?
         /// A command carries its name while there is room; an app never does (`LauncherBarFit.showsName`, X26).
-        let showsName: Bool
-        init(item: LauncherItem) {
-            self.item = item
-            self.showsName = LauncherBarFit.showsName(item)
-            super.init(frame: .zero)
-        }
-        @available(*, unavailable) required init?(coder: NSCoder) { fatalError("not used") }
+        var showsName: Bool { item.map(LauncherBarFit.showsName) ?? false }
     }
 }
 

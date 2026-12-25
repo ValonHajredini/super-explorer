@@ -119,11 +119,11 @@ final class StatusBarModel {
         }
     }
 
-    /// After a file operation: only a window that is on screen reads the free space again. The numbers are `VolumesStore`'s,
+    /// After a file operation: only a tab that shows reads the free space again. The numbers are `VolumesStore`'s,
     /// shared by every window, so twenty background tabs need not ask twenty times — a tab that comes forward becomes key
     /// and asks then.
     private func refreshVolumeIfOnScreen() {
-        guard context?.window?.isVisible == true else { return }
+        guard context?.window?.isShown == true else { return }
         refreshVolume()
     }
 

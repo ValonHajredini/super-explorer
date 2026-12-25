@@ -22,9 +22,9 @@ final class VolumesFeature: Feature {
         app.commands.add(
             Command(
                 id: "volumes.eject", order: 100, title: String(localized: "Eject"), keys: KeyChord("cmd+e"), menu: .file(50, order: 1), symbol: "eject",
-                when: { ctx in VolumesStore.shared.volume(for: ctx.path)?.canEject == true },
+                when: { ctx in VolumesStore.shared.mount(for: ctx.path)?.canEject == true },
                 run: { ctx in
-                    guard let volume = VolumesStore.shared.volume(for: ctx.path), volume.canEject else { return }
+                    guard let volume = VolumesStore.shared.mount(for: ctx.path), volume.canEject else { return }
                     VolumesStore.shared.eject(volume, in: ctx.window.window)
                 }))
 

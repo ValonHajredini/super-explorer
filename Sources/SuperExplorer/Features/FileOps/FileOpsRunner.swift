@@ -17,6 +17,7 @@ enum FileOpsRunner {
         guard !read.urls.isEmpty else { return }
         let folder = ctx.path
         let (urls, mode) = (read.urls, read.mode)
+        let arrivals = Arrivals()
         // every paste is a transfer (progress, Cancel, turns between transfers that share folders): `begin` is synchronous so
         // transfers keep the order of the user's actions
         let center = TransferCenter.shared
@@ -32,7 +33,7 @@ enum FileOpsRunner {
                     if mode == .move { afterMove(result, sources: urls, clipboard: clipboard, readAtChangeCount: read.changeCount) }
                 })
             FileOpAlerts.shared.showFailures(result.failures, action: mode == .move ? .move : .paste, on: ctx.window.window)
-            await follow(result.landed, in: ctx, folder: folder)
+            await arrivals.select(result.landed, in: folder, pane: ctx.paneID)
         }
     }
 
@@ -60,6 +61,7 @@ enum FileOpsRunner {
         let urls = ctx.selection.map(\.url)
         guard !urls.isEmpty else { return }
         let folder = ctx.path
+        let arrivals = Arrivals()
         let center = TransferCenter.shared
         let transfer = center.begin(kind: .duplicate, sources: urls, destination: folder, window: ctx.window.window)
         Task {
@@ -68,7 +70,7 @@ enum FileOpsRunner {
                 work: { ops, tracker in ops.duplicate(urls, transfer: tracker) },
                 finished: { result in services.journal.record(.duplicate, items: result.items) })
             FileOpAlerts.shared.showFailures(result.failures, action: .duplicate, on: ctx.window.window)
-            await follow(result.landed, in: ctx, folder: folder)
+            await arrivals.select(result.landed, in: folder, pane: ctx.paneID)
         }
     }
 
@@ -92,7 +94,7 @@ enum FileOpsRunner {
             switch result {
             case .success(let url):
                 services.journal.record(op, items: [JournalItem(from: nil, to: url)])
-                await follow([url], in: ctx, folder: folder)
+                await Arrivals().select([url], in: folder, pane: ctx.paneID, evenIfPicked: true)
                 ctx.window.beginRename(url, in: ctx.paneID)
             case .failure(let failure):
                 FileOpAlerts.shared.showFailures([failure], action: .create, on: ctx.window.window)
@@ -116,6 +118,7 @@ enum FileOpsRunner {
     /// The field ended with `outcome`: apply Finder's rules, then rename. `text` is what to show in the field if the user has to try again.
     static func finishRename(_ outcome: InlineRename.Outcome, url: URL, isFolder: Bool, ctx: CommandContext) {
         guard case .commit(let typed) = outcome else { return }
+        let arrivals = Arrivals()  // a click on another file ends the editing before it selects that file
         let old = url.lastPathComponent
         let name = typed
         if name == old { return }
@@ -132,19 +135,19 @@ enum FileOpsRunner {
                 title: hiding.question, detail: hiding.detail, buttons: [hiding.useTitle, hiding.cancelTitle], on: ctx.window.window
             ) { button in
                 if button == 0 {
-                    askAboutExtensionThenRename(url, to: name, isFolder: isFolder, ctx: ctx)
+                    askAboutExtensionThenRename(url, to: name, isFolder: isFolder, ctx: ctx, arrivals)
                 } else {
                     retryRename(url, typed: name, ctx: ctx)
                 }
             }
             return
         }
-        askAboutExtensionThenRename(url, to: name, isFolder: isFolder, ctx: ctx)
+        askAboutExtensionThenRename(url, to: name, isFolder: isFolder, ctx: ctx, arrivals)
     }
 
     /// Finder's question before a rename changes or drops the extension, then the rename. As in Finder, "Keep .pdf" is the
     /// default button (Return never changes what a file opens with by accident) and "Use .txt" the other one.
-    private static func askAboutExtensionThenRename(_ url: URL, to name: String, isFolder: Bool, ctx: CommandContext) {
+    private static func askAboutExtensionThenRename(_ url: URL, to name: String, isFolder: Bool, ctx: CommandContext, _ arrivals: Arrivals) {
         let old = url.lastPathComponent
         if let change = FileNaming.extensionChange(from: old, to: name, isFolder: isFolder) {
             FileOpAlerts.shared.show(
@@ -153,17 +156,17 @@ enum FileOpsRunner {
             ) { button in
                 if button == 0 {
                     let kept = FileNaming.keepingExtension(of: old, in: name)
-                    if kept != old { performRename(url, to: kept, ctx: ctx) }
+                    if kept != old { performRename(url, to: kept, ctx: ctx, arrivals) }
                 } else {
-                    performRename(url, to: name, ctx: ctx)
+                    performRename(url, to: name, ctx: ctx, arrivals)
                 }
             }
             return
         }
-        performRename(url, to: name, ctx: ctx)
+        performRename(url, to: name, ctx: ctx, arrivals)
     }
 
-    private static func performRename(_ url: URL, to name: String, ctx: CommandContext) {
+    private static func performRename(_ url: URL, to name: String, ctx: CommandContext, _ arrivals: Arrivals) {
         let ops = services.fileOperations
         let folder = url.parentFolder
         Task {
@@ -171,7 +174,7 @@ enum FileOpsRunner {
             switch result {
             case .success(let renamed):
                 services.journal.record(.rename, items: [JournalItem(from: url, to: renamed)])
-                await follow([renamed], in: ctx, folder: folder)
+                await arrivals.select([renamed], in: folder, pane: ctx.paneID)
             case .failure(let failure):
                 FileOpAlerts.shared.showFailures([failure], action: .rename, on: ctx.window.window)
                 // the name did not work: the field comes back with what was typed, like Finder
@@ -182,7 +185,7 @@ enum FileOpsRunner {
 
     /// Open the field again on the same entry with the text the user had typed.
     private static func retryRename(_ url: URL, typed: String, ctx: CommandContext) {
-        InlineRenameDraft.text[url.fileNormalized] = typed
+        InlineRenameDraft.keep(typed, for: url)
         ctx.window.beginRename(url, in: ctx.paneID)
     }
 
@@ -205,22 +208,26 @@ enum FileOpsRunner {
             completion?(result.items)
         }
     }
-
-    // MARK: following an operation in the pane
-
-    /// Wait until the folder's listing shows `urls`, then select them in the pane (if it still shows that folder).
-    private static func follow(_ urls: [URL], in ctx: CommandContext, folder: URL) async {
-        guard !urls.isEmpty else { return }
-        await ListingWaiter.wait(for: urls, in: folder)
-        guard let pane = ctx.model.pane(ctx.paneID), pane.path == folder.fileNormalized else { return }
-        let landedHere = urls.filter { $0.parentFolder == folder.fileNormalized }
-        if !landedHere.isEmpty { ctx.model.setSelection(ctx.paneID, landedHere) }
-    }
 }
 
-/// The text a rename field starts with when it is opened again after a refused name (`url` → what was typed). Consumed once.
+/// The text a rename field starts with when it is opened again after a refused name: what was typed. Consumed once, and forgotten when the
+/// field did not open (the item went meanwhile): the next rename of that name, much later, starts from the name.
+@MainActor
 enum InlineRenameDraft {
-    @MainActor static var text: [URL: String] = [:]
+    private static var kept: (url: URL, text: String, until: TimeInterval)?
+
+    static func keep(_ text: String, for url: URL) { kept = (url.fileNormalized, text, ProcessInfo.processInfo.systemUptime + 3) }
+
+    static func isKept(for url: URL) -> Bool {
+        guard let kept else { return false }
+        return kept.url == url.fileNormalized && kept.until > ProcessInfo.processInfo.systemUptime
+    }
+
+    static func take(for url: URL) -> String? {
+        guard isKept(for: url) else { return nil }
+        defer { kept = nil }
+        return kept?.text
+    }
 }
 
 /// Waits (bounded) until a folder's listing contains given items: the operation has finished on disk, the listing has to catch up
@@ -229,8 +236,15 @@ enum InlineRenameDraft {
 enum ListingWaiter {
     static func wait(for urls: [URL], in folder: URL, timeout: Duration = .seconds(3)) async {
         let listing = AppServices.shared.directories.listing(for: folder)
-        let wanted = Set(urls.map(\.fileNormalized))
-        func satisfied() -> Bool { wanted.isSubset(of: Set(listing.entries.map(\.url))) }
+        // by name: a folder may list 100,000 files, and hashing the URL of each took 0.1 s of the main thread for one new folder (X28)
+        let wanted = Set(urls.map(\.lastPathComponent))
+        func satisfied() -> Bool {
+            var missing = wanted.count
+            return missing == 0 || listing.entries.contains { entry in
+                if wanted.contains(entry.name) { missing -= 1 }
+                return missing == 0
+            }
+        }
         if listing.hasLoaded, satisfied() { return }
         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
             let box = WaitBox(continuation)

@@ -40,7 +40,7 @@ final class VanishedNoticeController: NSViewController {
         host.isHidden = false
         // VoiceOver says it too: the pane moved without the user asking. Only the tab that shows speaks — a folder open in five
         // tabs steps five panes (one notice each, in its own window), and is announced once
-        if view.window?.isVisible == true {
+        if view.window?.isShown == true {
             NSAccessibility.post(
                 element: NSApp as Any, notification: .announcementRequested,
                 userInfo: [.announcement: message, .priority: NSAccessibilityPriorityLevel.high.rawValue])

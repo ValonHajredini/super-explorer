@@ -2,11 +2,12 @@ import Foundation
 
 /// What a terminal is doing, as the footer's setup chip shows it (TM6).
 ///
-/// - `working`: something runs — a plain command (a build, `sleep`), or a program that says it is working. The chip spins.
+/// - `working`: something works — a plain command that shows it (a build), or a program that says so. The chip spins.
 /// - `waiting`: a program has stopped to ask the user something (a question, a permission). The chip is yellow.
 /// - `finished`: work ended while nobody was looking at the tab. The chip is green until the tab is in front.
-/// - `idle`: nothing of that — a shell at its prompt, or a program that sits at its own prompt (an agent with nothing to do, `vim`,
-///   a pager). Such a program still "runs" for the question before closing (`TerminalSession.runningCommand`); it is not busy.
+/// - `idle`: nothing of that — a shell at its prompt, a program that sits at its own prompt (an agent with nothing to do, `vim`,
+///   a pager), or a command that waits (a dev server with nothing to serve, `tail -f`). Such a program still "runs" for the question
+///   before closing (`TerminalSession.runningCommand`); it is not busy.
 public enum TerminalActivity: String, Sendable, Codable, CaseIterable {
     case idle, finished, working, waiting
 
@@ -134,10 +135,12 @@ public enum AgentStatus {
 /// 1. **The program itself** (`reported`, OSC 7501): working / blocked / done / idle. Nothing else is asked while it speaks.
 /// 2. **Its window title** (`titled`): Claude Code without the reports puts "✳" before the title while it rests and a turning
 ///    "◐ ◑" while it works. It cannot say "blocked", so the end of work counts as finished.
-/// 3. **What runs** (`observe(job:)`): a command that left the terminal as the shell set it up (`.command`: a build, `sleep`) is
-///    working for as long as it runs. A program that took the keyboard for itself (`.interactive`: an editor, a pager, `ssh`, an
-///    agent that reports nothing) is working only while it keeps printing on its own for a while — never for an echo of what the
-///    user types, nor for one redraw.
+/// 3. **What runs** (`observe(job:)`): a command that left the terminal as the shell set it up (`.command`: a build, a server) is
+///    working while it shows it: it has just begun, it keeps printing, or it uses the processor. Once it has done none of that for a
+///    while it rests (X28: a dev server that waits for requests used to spin for days), and a line now and then — a request in a
+///    server's log — does not make it work again. A program that took the keyboard for itself (`.interactive`: an editor, a pager,
+///    `ssh`, an agent that reports nothing) is working only while it keeps printing on its own for a while — never for an echo of
+///    what the user types, nor for one redraw.
 ///
 /// **Finished** is remembered as a moment (`doneAt`) and shown until the tab is looked at after it (`seen`).
 public struct ShellActivity: Equatable, Sendable {
@@ -145,7 +148,7 @@ public struct ShellActivity: Equatable, Sendable {
     public enum Job: Equatable, Sendable {
         /// The shell, at its prompt.
         case none
-        /// A command, with the terminal as the shell hands it over (whole lines): it runs, nobody types into it key by key.
+        /// A command, with the terminal as the shell hands it over (whole lines): nobody types into it key by key.
         case command
         /// A program that reads its own keys (raw mode).
         case interactive
@@ -162,8 +165,26 @@ public struct ShellActivity: Equatable, Sendable {
         public var quiet: Double = 1.5
         /// A command shorter than this never leaves a "finished" behind (the shell's own housekeeping, a `cd`).
         public var minimumCommand: Double = 1.0
+        /// A plain command that has shown no work for this long rests.
+        public var rest: Double = 10
+        /// A pause this long ends a plain command's stretch of output (a progress line that comes once a second is one stretch).
+        public var commandGap: Double = 1.5
+        /// A plain command that uses this share of one processor core works, whether it prints or not. Far above an idle dev server
+        /// (`ng serve` was measured at 0.1 – 0.2 %, `php artisan serve` at 0), far below a compiler (a whole core or more).
+        public var busyShare: Double = 0.15
 
         public init() {}
+    }
+
+    /// The processor time everything in one process group has used so far, its ended children included.
+    public struct ProcessorTime: Equatable, Sendable {
+        public var group: Int32
+        public var seconds: Double
+
+        public init(group: Int32, seconds: Double) {
+            self.group = group
+            self.seconds = seconds
+        }
     }
 
     public var timing = Timing()
@@ -181,6 +202,14 @@ public struct ShellActivity: Equatable, Sendable {
     private var lastInput: Double?
     /// The program printed long enough to count as working, and that stretch has not been closed yet.
     private var flowed = false
+    /// When a plain command last showed that it works: it began, printed for a while, or used the processor.
+    private var lastWork: Double?
+    /// What the command's processes had used when that was last compared, and when.
+    private var processor: Sample?
+    private struct Sample: Equatable, Sendable {
+        var time: ProcessorTime
+        var at: Double
+    }
     private var doneAt: Double?
     private var seenAt: Double?
 
@@ -229,7 +258,7 @@ public struct ShellActivity: Equatable, Sendable {
     public mutating func output(now: Double) {
         guard agent == nil, titleWorks == nil else { return }
         if let lastInput, now - lastInput < timing.echo { return }
-        if let lastOutput, now - lastOutput <= timing.gap, burstStart != nil {
+        if let lastOutput, now - lastOutput <= (job == .command ? timing.commandGap : timing.gap), burstStart != nil {
             self.lastOutput = now
         } else {
             burstStart = now
@@ -245,9 +274,9 @@ public struct ShellActivity: Equatable, Sendable {
     /// The tab is in front of the user now.
     public mutating func seen(now: Double) { seenAt = now }
 
-    /// What has the terminal now. Called whenever somebody looks (`activity` is read right after), so the changes are found here:
-    /// a command that ended, a program that stopped printing.
-    public mutating func observe(job newJob: Job, now: Double) {
+    /// What has the terminal now, and — for a plain command — what its processes have used of the processor. Called whenever somebody
+    /// looks (`activity` is read right after), so the changes are found here: a command that ended, a program that stopped printing.
+    public mutating func observe(job newJob: Job, processor time: ProcessorTime? = nil, now: Double) {
         if newJob != .none, job == .none {
             jobStart = now
         } else if newJob == .none, job != .none {
@@ -265,10 +294,35 @@ public struct ShellActivity: Equatable, Sendable {
             resetFlow()
         }
         job = newJob
+        lookForWork(time, now: now)
         if flowed, let lastOutput, now - lastOutput >= timing.quiet {
             if job == .interactive { doneAt = max(doneAt ?? lastOutput, lastOutput) }
             resetFlow()
         }
+    }
+
+    /// Did the plain command show that it works since the last look?
+    private mutating func lookForWork(_ time: ProcessorTime?, now: Double) {
+        guard job == .command else {
+            lastWork = nil
+            processor = nil
+            return
+        }
+        var latest = lastWork ?? now
+        if flowed, let lastOutput { latest = max(latest, lastOutput) }
+        if let time {
+            // another group (the next command of a loop), or no look yet: nothing to compare with
+            if let before = processor, before.time.group == time.group {
+                // two looks close together say little: keep the older one
+                if now - before.at >= 0.9 {
+                    if time.seconds - before.time.seconds >= timing.busyShare * (now - before.at) { latest = now }
+                    processor = Sample(time: time, at: now)
+                }
+            } else {
+                processor = Sample(time: time, at: now)
+            }
+        }
+        lastWork = latest
     }
 
     private mutating func resetFlow() {
@@ -289,7 +343,8 @@ public struct ShellActivity: Equatable, Sendable {
                 if titleWorks { return .working }
             } else {
                 switch job {
-                case .command: return .working
+                case .command:
+                    if let lastWork, now - lastWork < timing.rest { return .working }
                 case .interactive:
                     if flowed, let lastOutput, now - lastOutput < timing.quiet { return .working }
                 case .none: break

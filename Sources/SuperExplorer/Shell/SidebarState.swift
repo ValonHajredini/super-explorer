@@ -10,6 +10,8 @@ final class SidebarState {
     struct File: Codable, Equatable { var collapsed: [String] = [] }
 
     private(set) var collapsed: Set<String>
+    /// How often the sidebars of all tabs were made anew (the test state: at rest this stands still — every one costs a list of rows).
+    @ObservationIgnored var rebuilds = 0
 
     private init() {
         collapsed = Set(AppServices.shared.settings.get("sidebar", as: File.self)?.collapsed ?? [])

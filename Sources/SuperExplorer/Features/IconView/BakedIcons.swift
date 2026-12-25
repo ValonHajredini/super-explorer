@@ -14,7 +14,8 @@ final class BakedIcons {
         return cache
     }()
 
-    /// How often each path's own icon was declared stale (`invalidate`), part of its cache key.
+    /// How often each path's own icon was declared stale (`invalidate`), part of its cache key: of every path whose icon was rendered. (Not of
+    /// others: thousands of files that were copied into the folder pushed the icons of all its folders out, X28.)
     private var generations: [String: Int] = [:]
 
     /// The icon for `entry` for a tile `points` wide on a screen of `scale`: folders, packages and links by their own path (they
@@ -42,6 +43,10 @@ final class BakedIcons {
         if let known = cache.object(forKey: key) { return known }
         let source = byPath ? NSWorkspace.shared.icon(forFile: entry.url.path) : AppServices.shared.icons.icon(for: entry, size: points)
         let baked = Self.bake(source, points: points, pixels: pixels)
+        if byPath {
+            if generations.count > 20_000 { generations.removeAll(keepingCapacity: true); cache.removeAllObjects() }
+            generations[entry.url.path, default: 0] += 0
+        }
         cache.setObject(baked, forKey: key, cost: pixels * pixels * 4)
         bakes += 1
         return baked
@@ -49,8 +54,7 @@ final class BakedIcons {
 
     /// The icon of the item at `path` may have changed: the next ask reads it again.
     func invalidate(path: String) {
-        if generations.count > 4000 { generations.removeAll(keepingCapacity: true); cache.removeAllObjects() }
-        generations[path, default: 0] += 1
+        if let known = generations[path] { generations[path] = known + 1 }
     }
 
     /// How many icons were rendered (tests: a changed icon is rendered again, an unchanged one is not).

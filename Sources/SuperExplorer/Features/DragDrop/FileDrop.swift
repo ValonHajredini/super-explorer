@@ -275,6 +275,7 @@ enum DropPerformer {
         let journal = AppServices.shared.journal
         let target = folder.fileNormalized
         let pasteMode: PasteMode = mode == .copy ? .copy : .move
+        let arrivals = Arrivals()
         // `begin` at the drop, synchronously: transfers keep the order of the user's actions
         let center = TransferCenter.shared
         let transfer = center.begin(kind: pasteMode == .move ? .move : .copy, sources: items, destination: target, window: window?.window)
@@ -288,7 +289,7 @@ enum DropPerformer {
                     journal.record(.move, items: result.moved)
                 })
             FileOpAlerts.shared.showFailures(result.failures, action: mode == .copy ? .paste : .move, on: window?.window)
-            await select(result.landed, in: target)
+            await arrivals.select(result.landed, in: target)
         }
     }
 
@@ -301,20 +302,6 @@ enum DropPerformer {
             journal.record(.trash, items: result.items)
             if !result.items.isEmpty { TrashSound.shared.play() }
             FileOpAlerts.shared.showFailures(result.failures, action: .trash, on: window?.window)
-        }
-    }
-
-    /// Once the folder's listing shows them, select the new items in every pane (of every window) that is looking at the folder.
-    private static func select(_ landed: [URL], in folder: URL) async {
-        guard !landed.isEmpty else { return }
-        let showing = AppServices.shared.windows.controllers.filter { controller in
-            controller.context.model.state.tabs.contains { $0.panes.contains { $0.path == folder } }
-        }
-        guard !showing.isEmpty else { return }
-        await ListingWaiter.wait(for: landed, in: folder)
-        for controller in showing {
-            let model = controller.context.model
-            for pane in model.state.tabs.flatMap(\.panes) where pane.path == folder { model.setSelection(pane.id, landed) }
         }
     }
 }

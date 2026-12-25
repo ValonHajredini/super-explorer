@@ -289,6 +289,7 @@ final class DropStackStore {
         let target = folder.fileNormalized
         let journal = AppServices.shared.journal
         let fileMode: PasteMode = mode == .copy ? .copy : .move
+        let arrivals = Arrivals()
         // a transfer like every paste (TR1): the toolbar's ring and row with Cancel, turns with other transfers in the same folders, the
         // quit cancels it cleanly; `begin` is synchronous so transfers keep the order of the user's actions
         let center = TransferCenter.shared
@@ -326,28 +327,13 @@ final class DropStackStore {
                 changed()
                 arrived = outcome.arrivedPaths
             })
-        await Self.select(arrived.map { URL(fileURLWithPath: $0) }, in: target)
+        // (a landed item inside a moved folder is not a direct child of the folder: only the ones that are get selected)
+        await arrivals.select(arrived.map { URL(fileURLWithPath: $0) }, in: target)
     }
 
     private static func name(of folder: URL) -> String {
         let name = FileManager.default.displayName(atPath: folder.path)
         return name.isEmpty ? folder.lastPathComponent : name
-    }
-
-    /// Once the folder's listing shows them, select the new items in every pane (of every window) that is looking at the folder.
-    private static func select(_ landed: [URL], in folder: URL) async {
-        guard !landed.isEmpty else { return }
-        let showing = AppServices.shared.windows.controllers.filter { controller in
-            controller.context.model.state.tabs.contains { $0.panes.contains { $0.path == folder } }
-        }
-        guard !showing.isEmpty else { return }
-        // a landed item inside a moved folder is not a direct child of the folder: wait for the ones that are
-        let direct = landed.filter { $0.deletingLastPathComponent().fileNormalized == folder }
-        await ListingWaiter.wait(for: direct, in: folder)
-        for controller in showing {
-            let model = controller.context.model
-            for pane in model.state.tabs.flatMap(\.panes) where pane.path == folder { model.setSelection(pane.id, direct) }
-        }
     }
 
     // MARK: keeping the stack true

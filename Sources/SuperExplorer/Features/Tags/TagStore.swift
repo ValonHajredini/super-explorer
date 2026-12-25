@@ -18,15 +18,13 @@ final class TagStore {
     @ObservationIgnored private(set) var standard = StandardTags(names: NSWorkspace.shared.fileLabels)
     @ObservationIgnored private(set) var colorBook: TagColorBook
 
-    /// Normalised path → the tags with their colours resolved (`[]` = read, untagged).
-    @ObservationIgnored private var cache: [String: [FinderTag]] = [:]
+    /// Normalised path → the tags with their colours resolved (`[]` = read, untagged), and the files known in each folder.
+    @ObservationIgnored private var cache = TagCache()
     @ObservationIgnored private var pending = Set<String>()
     @ObservationIgnored private var flushScheduled = false
-    /// Folder → the cached paths in it, and one subscription per folder so a tag changed behind our back (Finder, a terminal)
-    /// is noticed: the listing re-lists on any change to a child (FSEvents says "xattr modified") and we re-read what we hold.
-    @ObservationIgnored private var byFolder: [String: Set<String>] = [:]
+    /// One subscription per folder so a tag changed behind our back (Finder, a terminal) is noticed: the listing re-lists on any
+    /// change to a child (FSEvents says "xattr modified") and we re-read what we hold.
     @ObservationIgnored private var subscriptions: [String: DirectoryListing.Subscription] = [:]
-    @ObservationIgnored private var subscriptionOrder: [String] = []
     @ObservationIgnored private var paneLoop: ObservationLoop?
     /// A read started before a write of the same path finished must not undo it.
     @ObservationIgnored private var clock = 0
@@ -47,9 +45,6 @@ final class TagStore {
 
     /// Bumped after every change a SwiftUI body might show (the sidebar's rows).
     private(set) var generation = 0
-
-    static let maxCachedPaths = 20_000
-    static let maxTrackedFolders = 8
 
     private struct Stored: Codable { var colors: [String: Int] }
 
@@ -83,14 +78,14 @@ final class TagStore {
     /// (not known — a ⌘A of 100,000 files must not stall the menu), and `TagCoverage.of(_:inPartlyKnown:)` then never offers to take
     /// a tag off everything. Callers ask once and keep the answer (the popover does), not once per line they draw.
     func tagsNow(for urls: [URL]) -> [[FinderTag]?] {
-        var budget = Self.readNowBudget
+        var read: [(path: String, tags: [FinderTag])] = []
+        defer { keep(read) }
         return urls.map { url in
             let path = url.fileNormalized.path
             if let known = cache[path] { return known }
-            guard budget > 0 else { return nil }
-            budget -= 1
+            guard read.count < Self.readNowBudget else { return nil }
             let resolved = TagStorage.read(url).map { colorBook.resolved($0, standard: standard) }
-            store(path, resolved)
+            read.append((path, resolved))
             return resolved
         }
     }
@@ -134,18 +129,12 @@ final class TagStore {
     /// Takes what a read found; posts the paths whose tags are not what the cache said. `startedAt`: reads that began before a
     /// write of the same path finished are dropped for that path.
     private func merge(_ read: [String: [FinderTag]], startedAt: Int) {
-        var changed = Set<String>()
+        let read = read.filter { path, _ in writtenAt[path].map { $0 <= startedAt } ?? true }
         var learned = false
-        for (path, raw) in read {
-            if let wrote = writtenAt[path], wrote > startedAt { continue }
-            learned = colorBook.learn(raw) || learned
-        }
-        for (path, raw) in read {
-            if let wrote = writtenAt[path], wrote > startedAt { continue }
-            let resolved = raw.map { colorBook.resolved($0, standard: standard) }
-            if cache[path] != resolved { changed.insert(path) }
-            store(path, resolved)
-        }
+        for raw in read.values where !raw.isEmpty { learned = colorBook.learn(raw) || learned }
+        let resolved = read.map { path, raw in (path: path, tags: raw.map { colorBook.resolved($0, standard: standard) }) }
+        let changed = Set(resolved.lazy.filter { self.cache[$0.path] != $0.tags }.map(\.path))
+        keep(resolved)
         if learned { saveColorsSoon() }
         if !changed.isEmpty { post(changed) }
     }
@@ -156,19 +145,12 @@ final class TagStore {
         for raw in read.values where colorBook.learn(raw) { saveColorsSoon() }
     }
 
-    private func store(_ path: String, _ tags: [FinderTag]) {
-        if cache.count >= Self.maxCachedPaths { forgetFarthest() }
-        cache[path] = tags
-        let folder = (path as NSString).deletingLastPathComponent
-        byFolder[folder, default: []].insert(path)
-        track(folder: folder)
-    }
-
-    /// The cache is full: drop everything but what the tracked folders hold.
-    private func forgetFarthest() {
-        let keep = Set(subscriptionOrder)
-        cache = cache.filter { keep.contains(($0.key as NSString).deletingLastPathComponent) }
-        byFolder = byFolder.filter { keep.contains($0.key) }
+    /// Keeps what was read and follows the folders it lies in. All at once: thousands of files of one folder arrive together (X28).
+    private func keep(_ read: [(path: String, tags: [FinderTag])]) {
+        guard !read.isEmpty else { return }
+        let folders = cache.store(read, followed: subscriptions.keys)
+        let shown = folders.allSatisfy { subscriptions[$0] != nil } ? [] : shownFolders()
+        for folder in folders { track(folder: folder, shown: shown) }
     }
 
     private func post(_ paths: Set<String>) {
@@ -182,29 +164,18 @@ final class TagStore {
     /// Follow `folder` — but only a folder some pane shows: its listing is already kept up to date for that pane (one more subscription
     /// costs nothing), whereas a folder only a "files tagged X" list reaches would be listed just for this, hundreds of times over. Those
     /// files are read again when the app comes forward (`refreshUntracked`).
-    private func track(folder: String) {
-        if subscriptions[folder] != nil {
-            if let i = subscriptionOrder.firstIndex(of: folder), i != subscriptionOrder.count - 1 {
-                subscriptionOrder.remove(at: i)
-                subscriptionOrder.append(folder)
-            }
-            return
-        }
-        guard shownFolders().contains(folder) else { return }
+    private func track(folder: String, shown: Set<String>) {
+        guard subscriptions[folder] == nil, shown.contains(folder) else { return }
         let listing = AppServices.shared.directories.listing(for: URL(fileURLWithPath: folder, isDirectory: true))
         subscriptions[folder] = listing.subscribe(refreshing: false) { [weak self] in self?.folderChanged(folder) }
-        subscriptionOrder.append(folder)
         startWatchingPanes()
-        while subscriptionOrder.count > Self.maxTrackedFolders { release(subscriptionOrder[0]) }
     }
 
     /// Stop following `folder` and forget its tags (they are read again when it is shown again).
     private func release(_ folder: String) {
         subscriptions[folder]?.cancel()
         subscriptions[folder] = nil
-        subscriptionOrder.removeAll { $0 == folder }
-        for path in byFolder[folder] ?? [] { cache[path] = nil }
-        byFolder[folder] = nil
+        cache.forget(folder: folder)
     }
 
     /// The folders some pane of some window shows now (normalised paths). Reads the model, so inside `ObservationLoop` it re-runs on a
@@ -213,7 +184,7 @@ final class TagStore {
         var shown = Set<String>()
         for controller in AppServices.shared.windows.controllers {
             for tab in controller.context.model.state.tabs {
-                for pane in tab.panes { shown.insert(pane.path.fileNormalized.path) }
+                for pane in tab.panes where pane.listsFolder { shown.insert(pane.path.fileNormalized.path) }  // (a terminal shows no files)
             }
         }
         return shown
@@ -226,23 +197,22 @@ final class TagStore {
         paneLoop = ObservationLoop { [weak self] in
             guard let self else { return }
             let shown = self.shownFolders()
-            for folder in self.subscriptionOrder where !shown.contains(folder) { self.release(folder) }
+            for folder in Array(self.subscriptions.keys) where !shown.contains(folder) { self.release(folder) }
         }
         // a window that closes takes its panes with it (the window list is not observable)
         NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: nil, queue: .main) { [weak self] _ in
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 let shown = self.shownFolders()
-                for folder in self.subscriptionOrder where !shown.contains(folder) { self.release(folder) }
+                for folder in Array(self.subscriptions.keys) where !shown.contains(folder) { self.release(folder) }
             }
         }
     }
 
     /// The app came forward: another program may have changed tags of files no pane's folder covers (a tag list's files).
     private func refreshUntracked() {
-        let untracked = cache.keys.filter { subscriptions[($0 as NSString).deletingLastPathComponent] == nil }
-        guard !untracked.isEmpty else { return }
-        let batch = Array(untracked.prefix(2_000))
+        let batch = Array(cache.folders.lazy.filter { self.subscriptions[$0] == nil }.flatMap { self.cache.files(in: $0) }.prefix(2_000))
+        guard !batch.isEmpty else { return }
         let started = clock
         rereads += 1
         Task { [weak self] in
@@ -253,8 +223,8 @@ final class TagStore {
 
     /// The folder's listing finished again (something in it changed on disk): read the tags we hold for its children once more.
     private func folderChanged(_ folder: String) {
-        guard let paths = byFolder[folder], !paths.isEmpty else { return }
-        let batch = Array(paths.prefix(2_000))
+        let batch = cache.files(in: folder)
+        guard !batch.isEmpty else { return }
         let started = clock
         rereads += 1
         Task { [weak self] in
@@ -346,6 +316,7 @@ final class TagStore {
         clock += 1
         var outcome = Outcome()
         var changed = Set<String>()
+        var written: [(path: String, tags: [FinderTag])] = []
         var learned = false
         for (url, result) in results {
             let path = url.path
@@ -356,12 +327,13 @@ final class TagStore {
                 let resolved = tags.map { colorBook.resolved($0, standard: standard) }
                 writtenAt[path] = clock
                 if cache[path] != resolved { changed.insert(path) }
-                store(path, resolved)
+                written.append((path, resolved))
                 outcome.changed.append(url)
             case .failed:
                 outcome.failed.append(url)
             }
         }
+        keep(written)
         if learned { saveColorsSoon() }
         if writtenAt.count > 5_000 { writtenAt.removeAll() }
         if !changed.isEmpty { post(changed) }
@@ -376,10 +348,10 @@ final class TagStore {
 
     /// For the test driver.
     var cachedCount: Int { cache.count }
-    var trackedFolders: [String] { subscriptionOrder }
+    var trackedFolders: [String] { subscriptions.keys.sorted() }
     /// How many listings each followed folder has finished (the test driver: following a folder's tags must not list it again).
     var trackedListingRefreshes: [String: Int] {
-        Dictionary(uniqueKeysWithValues: subscriptionOrder.map {
+        Dictionary(uniqueKeysWithValues: subscriptions.keys.map {
             ($0, AppServices.shared.directories.listing(for: URL(fileURLWithPath: $0, isDirectory: true)).completedRefreshes)
         })
     }

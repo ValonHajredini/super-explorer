@@ -62,7 +62,8 @@ enum ViewerRotateUndo {
         guard !following else { return }
         following = true
         FollowMoves.shared.register("viewer-rotate-undo", onMoves: { moves in
-            for step in live.allObjects { step.url = PathRebase.rebase(step.url, moves) }
+            let table = PathMoveTable(moves)
+            for step in live.allObjects { step.url = table.rebase(step.url) }
         })
     }
 }

@@ -23,7 +23,18 @@ extension NSViewController {
 extension CommandContext {
     /// A text field (the rename field, the path bar) is being edited: the keyboard belongs to it. A text that can only be read (the
     /// preview of a text file, P2) is not being edited: the file commands and the panes' shortcuts keep working while it has the keyboard.
-    var isEditingText: Bool { (window.window?.firstResponder as? NSText)?.isEditable == true }
+    var isEditingText: Bool { window.isTyping }
+}
+
+extension PaneContext {
+    /// May the name of `url` open for editing in this pane now? The name of a new folder does so only once the listing shows it, up to two
+    /// seconds after it was asked for. By then the user may have gone on, to the terminal or into the search field: the name must not take
+    /// the keyboard away from there (X28). A name that was refused comes back wherever the keyboard is, as in Finder: the user has just
+    /// been told about it in a sheet.
+    func mayEditName(of url: URL) -> Bool {
+        InlineRenameDraft.isKept(for: url)
+            || isActivePane && (!window.commandContext(paneID: paneID).isEditingText || window.splitGrid?.keyboardPane == paneID)
+    }
 }
 
 extension WindowContext {

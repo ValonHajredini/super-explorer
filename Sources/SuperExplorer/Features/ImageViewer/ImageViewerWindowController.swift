@@ -407,7 +407,8 @@ final class ImageViewerWindowController: NSWindowController, NSWindowDelegate, N
     /// show stays on show even if the listing has not caught up yet.
     func followMoves(_ moves: [PathMove]) {
         guard var next = sequence, !isClosed else { return }
-        let renames = moves.filter { move in next.items.contains(move.from) }
+        let items = Set(next.items)
+        let renames = moves.filter { items.contains($0.from) }
         guard !renames.isEmpty else { return }
         let renamed = Dictionary(renames.map { ($0.from, $0.to) }, uniquingKeysWith: { _, last in last })
         let change = next.apply(next.items.map { renamed[$0] ?? $0 }, renames: renames)

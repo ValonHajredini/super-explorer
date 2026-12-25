@@ -46,6 +46,26 @@ struct NavigationHistoryTests {
         #expect(pane.rememberedScroll == scroll("deep"))
     }
 
+    /// The memory of an entry Back once brought was still there when its view was made anew later — after a search, another view — and sent the
+    /// list to the place of that time, away from what was selected since (X28).
+    @Test func theRememberedPlaceGoesWithWhatWasSelectedThere() {
+        var pane = PaneState(path: u("/a"))
+        pane.selection = [u("/a/x")]
+        pane.recordScroll(scroll("x"))
+        pane.navigate(to: u("/a/b"))
+        pane.goBack()
+        #expect(pane.selection == [u("/a/x")] && pane.rememberedScroll == scroll("x"))
+        pane.selection = [u("/a/far-away")]
+        #expect(pane.rememberedScroll == nil, "something else is selected: a new view shows that")
+        // another view takes the place of this one: from now on this is the place, with this selection
+        pane.recordScroll(scroll("far-away"))
+        #expect(pane.rememberedScroll == scroll("far-away"))
+        pane.selection = []
+        #expect(pane.rememberedScroll == nil)
+        pane.selection = [u("/a/far-away")]  // a search ended and gave the folder's selection back
+        #expect(pane.rememberedScroll == scroll("far-away"))
+    }
+
     @Test func walkingIntoAFolderAgainStartsAtTheTop() {
         var pane = PaneState(path: u("/a"))
         pane.navigate(to: u("/a/b"))

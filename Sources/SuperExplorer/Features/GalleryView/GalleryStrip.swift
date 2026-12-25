@@ -185,6 +185,8 @@ final class GalleryItem: NSCollectionViewItem {
     private(set) var thumbnail: Thumbnail?
     private var scale: CGFloat = 2
     private var thumbnailTask: Task<Void, Never>?
+    /// A new picture is on its way because the file changed.
+    private var asksAgain = false
 
     var tile: GalleryTileView { view as! GalleryTileView }
 
@@ -207,6 +209,16 @@ final class GalleryItem: NSCollectionViewItem {
     func stopWork() {
         thumbnailTask?.cancel()
         thumbnailTask = nil
+        asksAgain = false
+    }
+
+    /// The file was written to: its tile follows in place, as the icon grid's does (`IconItem.refresh`, X28).
+    func refresh(with new: FileEntry) {
+        guard let old = entry, old.url == new.url else { return }
+        guard old.isDirectory == new.isDirectory, old.isPackage == new.isPackage else { return configure(with: new, scale: scale) }
+        entry = new
+        tile.configure(name: new.name, path: new.url.path, value: Self.accessibilityValue(for: new))
+        showImage(again: true)
     }
 
     func configure(with entry: FileEntry, scale: CGFloat) {
@@ -227,10 +239,12 @@ final class GalleryItem: NSCollectionViewItem {
 
     /// The tile's thumbnail — the 64 pt Quick Look bucket the icon grid also uses — or the file's icon; the thumbnail arrives in the
     /// background and is dropped if the tile was reused meanwhile.
-    private func showImage() {
+    private func showImage(again: Bool = false) {
         guard let entry else { return }
+        if again, asksAgain { return }  // it takes the file as it is then
         thumbnailTask?.cancel()
         thumbnailTask = nil
+        asksAgain = false
         let size = GalleryLayout.thumbnailSide
         let service = ThumbnailService.shared
         guard ThumbnailPolicy.wantsThumbnail(entry), !service.isKnownWithout(entry, size: size) else {
@@ -240,14 +254,19 @@ final class GalleryItem: NSCollectionViewItem {
         if let hit = service.cached(for: entry, size: size) {
             show(hit.thumbnail)
             if hit.isExact { return }
-        } else {
+        } else if !again || thumbnail == nil {
             showPlainIcon(for: entry)
         }
         let scale = scale
+        asksAgain = again
         thumbnailTask = Task { [weak self] in
+            if again { try? await Task.sleep(for: .milliseconds(500)) }
+            guard !Task.isCancelled, let entry = self?.entry else { return }
             let made = await service.thumbnail(for: entry, size: size, scale: scale)
-            guard !Task.isCancelled, let self, self.entry?.url == entry.url, let made else { return }
-            self.show(made)
+            guard !Task.isCancelled, let self, let now = self.entry, now.url == entry.url else { return }
+            asksAgain = false
+            if let made { show(made) } else if again { showPlainIcon(for: now) }
+            if now != entry { showImage(again: true) }
         }
     }
 

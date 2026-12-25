@@ -3,15 +3,26 @@ import Foundation
 /// The line above the icon grid: "4 folders · 5 files" (GridView artboard; Hap's `summaryText`). Counted over the entries the
 /// grid shows, so hidden files and folders that sit in a group are not counted.
 public enum GridSummary {
-    /// - Parameter groups: how many groups the folder shows (G1): "3 groups · 4 folders · 5 files". 0 = no prefix.
-    public static func text(entries: [FileEntry], groups: Int = 0) -> String {
-        var folders = 0
-        var apps = 0
-        for entry in entries {
-            if entry.isDirectory { folders += 1 } else if Packages.isApplication(name: entry.name, isPackage: entry.isPackage) { apps += 1 }
+    /// What the folder holds: one pass over its entries, made when they change and not each time a file is selected (X28).
+    public struct Counts: Equatable, Sendable {
+        public private(set) var folders = 0
+        public private(set) var files = 0
+        public private(set) var apps = 0
+
+        public init(_ entries: [FileEntry]) {
+            for entry in entries {
+                if entry.isDirectory { folders += 1 } else if Packages.isApplication(name: entry.name, isPackage: entry.isPackage) { apps += 1 }
+            }
+            files = entries.count - folders
         }
+    }
+
+    public static func text(entries: [FileEntry], groups: Int = 0) -> String { text(Counts(entries), groups: groups) }
+
+    /// - Parameter groups: how many groups the folder shows (G1): "3 groups · 4 folders · 5 files". 0 = no prefix.
+    public static func text(_ counts: Counts, groups: Int = 0) -> String {
+        let (folders, files, apps) = (counts.folders, counts.files, counts.apps)
         // files that are all apps (/Applications) are called that — "53 apps", "2 folders · 53 apps"; any other package is a file
-        let files = entries.count - folders
         let onlyApps = apps > 0 && apps == files
         let fileText = onlyApps ? appCount(apps) : fileCount(files)
         let counts = onlyApps && folders == 0 ? fileText : "\(folderCount(folders)) · \(fileText)"

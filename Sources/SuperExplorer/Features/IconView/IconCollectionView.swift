@@ -17,6 +17,8 @@ class IconCollectionView: NSCollectionView {  // not final: the gallery's strip 
     var onExtend: ((GridSelection.Direction) -> Void)?
     /// Called after the selection was changed by something the controller did not do itself (the menu selecting an item).
     var onSelectionChanged: (() -> Void)?
+    /// A tile whose name is being edited has left the screen, or is about to show another file (X28).
+    var onNameLosesTile: ((IconItemView) -> Void)?
     /// Drag and drop (D1, `Features/DragDrop`): the files dragged out of the tiles, the drops onto them, spring-loading.
     var dragDrop: GridDragDrop?
     /// Does a rubber band (this view's coordinates) touch the icon or the name of the item at this place (MS1)?
@@ -132,6 +134,21 @@ class IconCollectionView: NSCollectionView {  // not final: the gallery's strip 
     }
 
     private var pendingCollapse: (item: IndexPath, point: NSPoint)?
+
+    // an arrow key with nothing selected (a press on the empty room of the grid leaves it so) starts at an end of the grid, as in Finder;
+    // the collection view does nothing then, and the keys seem dead although the grid has the keyboard (X28)
+    override func moveLeft(_ sender: Any?) { if !startSelection(.left) { super.moveLeft(sender) } }
+    override func moveRight(_ sender: Any?) { if !startSelection(.right) { super.moveRight(sender) } }
+    override func moveUp(_ sender: Any?) { if !startSelection(.up) { super.moveUp(sender) } }
+    override func moveDown(_ sender: Any?) { if !startSelection(.down) { super.moveDown(sender) } }
+
+    private func startSelection(_ direction: GridSelection.Direction) -> Bool {
+        guard selectionIndexPaths.isEmpty, let onTypeSelect,
+            let index = GridSelection.start(direction, count: typeSelectEntries?().count ?? 0)
+        else { return false }
+        onTypeSelect(index)
+        return true
+    }
 
     override func moveLeftAndModifySelection(_ sender: Any?) { onExtend?(.left) }
     override func moveRightAndModifySelection(_ sender: Any?) { onExtend?(.right) }
