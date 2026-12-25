@@ -384,7 +384,10 @@ Selection is a list of normalised file URLs (`PathUtil.normalize`), not row inde
   before the pane leaves a folder and keeps the answer in the entry (`PaneState.rememberedScroll`). On the way back the view feeds
   its updates to a `ScrollRestoration` (Core): `folderChanged(to:remembered:viewMode:)` then `settle(rowsAreIn:)` hands back **once**
   `.state(saved)` (scroll back) or `.top` (a fresh folder — or Up — starts at the top and then shows the selection); while
-  `isPending` the view must not scroll the selection into view itself. `ListViewController` and `IconViewController` both do it — copy either for the
+  `isPending` the view must not scroll the selection into view itself. **A view that makes room for another one in the same folder leaves its place there too** (X28,
+  `BrowserModel.viewMakesRoom`: the user chose another view, a search shows its results), so the folder comes back exactly as it was; and a remembered place counts only while
+  the same items are selected (`rememberedScroll`): the memory of an entry Back once brought used to send a list that was made anew much later to the place of that time. A view is
+  filled in `viewDidLoad`, before it has a size: it applies its first scroll when it has room, and once more a turn later (`waitingScroll` in the list and the icon view). `ListViewController` and `IconViewController` both do it — copy either for the
   column view (a view that cannot honour another view's anchor ignores a `ScrollState` whose `viewMode` is not its own; the icon grid
   lays itself out before it reads a tile's frame: `layoutSubtreeIfNeeded()` after `reloadData()`).
 - **Observe, don't poll.** SwiftUI reads the model directly. AppKit code follows it with `ObservationLoop` (a

@@ -107,6 +107,27 @@ struct InSightTests {
             if view != "List" { try await app.chooseView(view) }
             try await app.waitUntil("the files are listed in \(view)") { $0.pane.visibleNames.count >= 150 }
             try await Task.sleep(for: .milliseconds(500))
+            func search(_ what: String) async throws {
+                try await app.key("cmd+f")
+                try await app.type("many-04")
+                try await app.waitUntil("the hits show") { $0.feature("search")["count"].int == 10 }
+                try await app.key("escape")
+                try await app.waitUntil("\(what): the search is over") { $0.feature("search")["active"].bool == false && $0.pane.visibleNames.count >= 150 }
+                try await Task.sleep(for: .milliseconds(200))
+            }
+            if view == "Icons" || view == "List" {
+                // scrolled to the end, with nothing selected: that is where the files are afterwards
+                #expect(try await app.command(view == "List" ? "list.debug.reveal-last" : "icon-view.scroll-to-end"))
+                try await Task.sleep(for: .milliseconds(200))
+                let place = try await Self.firstShown(app, fx)
+                try await search("\(view), nothing selected")
+                #expect(try await Self.firstShown(app, fx) == place, "\(view), nothing selected: a search")
+                try await app.chooseView("Columns")
+                try await app.waitUntil("the columns show") { $0.pane.viewMode == "column" }
+                try await app.chooseView(view)
+                try await Task.sleep(for: .milliseconds(400))
+                #expect(try await Self.firstShown(app, fx) == place, "\(view), nothing selected: the columns and back")
+            }
             let file = "many-075.txt"
             try await app.type("many-075")
             try await Self.expectInSight(app, fx, file, "\(view), typed")
@@ -117,11 +138,7 @@ struct InSightTests {
                 try await Self.expectInSight(app, fx, file, "\(view) → \(other) → \(view)")
             }
             for round in 1...6 {
-                try await app.key("cmd+f")
-                try await app.type("many-04")
-                try await app.waitUntil("the hits show") { $0.feature("search")["count"].int == 10 }
-                try await app.key("escape")
-                try await app.waitUntil("the search is over") { $0.feature("search")["active"].bool == false && $0.pane.visibleNames.count >= 150 }
+                try await search("\(view), round \(round)")
                 try await Self.expectInSight(app, fx, file, "\(view), search \(round) and Esc")
             }
             // Back into the folder from one that has another view
@@ -133,6 +150,11 @@ struct InSightTests {
             try await app.waitUntil("back") { $0.pane.path == fx.path && $0.pane.visibleNames.count >= 150 }
             try await Self.expectInSight(app, fx, file, "\(view), Back")
             #expect(try await Self.firstShown(app, fx) == top, "\(view): Back brings the files back where they were")
+            // …which is not where a search ends later: something else is selected by then
+            try await app.type("many-140")
+            try await Self.expectInSight(app, fx, "many-140.txt", "\(view), another file after Back")
+            try await search("\(view), after Back")
+            try await Self.expectInSight(app, fx, "many-140.txt", "\(view), a search after Back")
         }
     }
 

@@ -151,11 +151,20 @@ public struct PaneState: Sendable, Equatable, Identifiable {
         historyMemory[historyIndex].anchor = anchor
     }
 
-    /// The scroll position the view reports for the entry being left (`nil` = at the top / nothing to remember).
-    public mutating func recordScroll(_ scroll: ScrollState?) { historyMemory[historyIndex].scroll = scroll }
+    /// The scroll position the view reports for the entry being left, or for this one when another view takes its place (`nil` = at the top /
+    /// nothing to remember). It belongs to what is selected now.
+    public mutating func recordScroll(_ scroll: ScrollState?) {
+        historyMemory[historyIndex].scroll = scroll
+        rememberLeaving()
+    }
 
-    /// Where this entry was scrolled when it was left; `nil` for a fresh folder.
-    public var rememberedScroll: ScrollState? { historyMemory[historyIndex].scroll }
+    /// Where this entry was scrolled when it was left; `nil` for a fresh folder. Only as long as the same items are selected: the memory of an
+    /// entry Back once brought stays, and a view that was made anew there later (after a search, another view) went to the place of that
+    /// time instead of what the user had selected since (X28).
+    public var rememberedScroll: ScrollState? {
+        let memory = historyMemory[historyIndex]
+        return memory.selection == selection ? memory.scroll : nil
+    }
 
     /// List the files tagged `name` in this pane: what was selected is not on screen any more. `nil` = back to the folder (Escape,
     /// the banner's ✕) — by the same rule as Back (`closeOverlay`): the selected files that are in the folder stay selected.

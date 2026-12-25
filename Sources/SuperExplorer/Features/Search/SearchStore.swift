@@ -113,6 +113,7 @@ final class SearchStore {
         let session = SearchSession(paneID: pane.id, root: pane.path, spec: spec, selectionBefore: pane.selection)
         session.onOrdered = { [weak self] session, replaced in self?.ordered(session, replaced: replaced) }
         sessions[pane.id] = session
+        context.model.viewMakesRoom(pane.id, for: nil)
         // the pane shows results now: what was selected in the folder is not on screen any more
         context.model.paneEntries(pane.id).setOverride([])
         if !pane.selection.isEmpty { context.model.setSelection(pane.id, []) }

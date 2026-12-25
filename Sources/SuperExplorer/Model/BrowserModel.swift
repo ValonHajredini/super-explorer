@@ -329,6 +329,15 @@ final class BrowserModel {
         state.recordScroll(id, saver())
     }
 
+    /// The pane stays in its folder, but its view makes room for another one: the view `viewMode` the user chose, or (`nil`) the results of a
+    /// search. The entry keeps where it stands, so the view comes back as it was (X28) — unless it already knows where `viewMode` was: Back has
+    /// just brought the folder, and the view the folder was left in comes a moment later.
+    func viewMakesRoom(_ id: PaneID, for viewMode: String?) {
+        guard let saver = scrollSavers[id], let pane = state.pane(id) else { return }
+        if let viewMode, pane.rememberedScroll?.viewMode == viewMode { return }
+        state.recordScroll(id, saver())
+    }
+
     // MARK: follow moves (U1 — see `FollowMoves`)
 
     /// A folder was renamed or moved: every pane of this window that shows it, or holds it in its history or selection, follows.

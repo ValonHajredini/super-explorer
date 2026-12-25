@@ -39,18 +39,21 @@ final class PaneViewController: NSViewController {
         guard let pane = context.model.pane(context.paneID) else { return }
         let registry = context.window.registry
         let key: String
+        var viewMode: String?
         let make: () -> NSViewController?
         if let override = registry.paneOverrides.items.first(where: { $0.when(pane) || ($0.matches?(context) ?? false) }) {
             key = "override:\(override.id)"
             make = { override.make(self.context) }
         } else if let view = registry.view(for: pane.viewMode) ?? registry.view(for: "list"), let factory = view.factory {
             key = "view:\(view.id)"
+            viewMode = view.id
             make = { factory(self.context) }
         } else {
             return
         }
         guard key != contentKey else { return }
         context.window.search.follow()  // the new view finds the entries and the selection it is to show, not those of a search that just ended
+        if let viewMode, contentKey?.hasPrefix("view:") == true { context.model.viewMakesRoom(context.paneID, for: viewMode) }
         if let old = contentController {
             stack.removeArrangedSubview(old.view)
             old.view.removeFromSuperview()
@@ -114,9 +117,9 @@ final class PaneViewController: NSViewController {
     }
 }
 
-/// A pane view that can say where it is scrolled (N1): `PaneViewController` asks it as the pane leaves a folder, the model
-/// keeps the answer with that history entry (`PaneState.rememberedScroll`), and the view reads it back when Back / Forward
-/// bring the folder again (see `ScrollRestoration`). Only a view that scrolls implements it.
+/// A pane view that can say where it is scrolled (N1): `PaneViewController` asks it as the pane leaves a folder, or as another view takes
+/// its place (X28); the model keeps the answer with that history entry (`PaneState.rememberedScroll`), and the view reads it back when Back /
+/// Forward bring the folder again (see `ScrollRestoration`). `nil` while it does not show the pane's folder yet. Only a view that scrolls implements it.
 protocol ScrollStateful: AnyObject {
     func saveScrollState() -> ScrollState?
 }

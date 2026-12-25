@@ -44,6 +44,9 @@ final class ListViewController: NSViewController, NSTableViewDataSource, NSTable
     private(set) var reloads = 0
     /// Back / Forward bring a folder back where it was left (N1); every other folder starts at the top.
     var restoration = ScrollRestoration()
+    /// That first scroll, while the list has no room yet (`applyWaitingScroll`).
+    var waitingScroll: ScrollRestoration.Pending?
+    var waitingScrollEnds = false
 
     var focusTarget: NSView { table }
 
@@ -181,6 +184,7 @@ final class ListViewController: NSViewController, NSTableViewDataSource, NSTable
     override func viewDidLayout() {
         super.viewDidLayout()
         fitFiller()  // the window was resized
+        applyWaitingScroll()
     }
 
     override func viewDidAppear() {
@@ -210,7 +214,10 @@ final class ListViewController: NSViewController, NSTableViewDataSource, NSTable
         syncLayout(to: wantedLayout)
         syncSortDescriptor(to: pane.sort)
         syncSelection(to: selection, anchor: pane.anchor)
-        if let step = restoration.settle(rowsAreIn: loadState != .loading || !newEntries.isEmpty) { applyScroll(step) }
+        if let step = restoration.settle(rowsAreIn: loadState != .loading || !newEntries.isEmpty) {
+            waitingScroll = hasRoom ? nil : step
+            applyScroll(step)
+        }
 
         switch loadState {
         case .failed(let text, _):

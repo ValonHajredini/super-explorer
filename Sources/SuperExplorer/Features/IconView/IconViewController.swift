@@ -30,6 +30,7 @@ final class IconViewController: NSViewController, NSCollectionViewDataSource, NS
     private var metrics = IconViewPreferences.shared.metrics
     private var childWatcher: ChildFolderWatcher?
     private var watchedFolder: URL?
+    private var appliedFolder: URL?
     private var lastModelSelection: [URL] = []
     /// The model selected something new that is not listed yet, or not scrolled to.
     private var bringsSelectionIntoSight = false
@@ -202,6 +203,8 @@ final class IconViewController: NSViewController, NSCollectionViewDataSource, NS
         }
 
         var reloaded = false
+        let couldSee = selectionIsInSight && pane.path == appliedFolder && selection == lastModelSelection
+        appliedFolder = pane.path
         if newEntries != entries {
             entries = newEntries
             indexByURL = Dictionary(uniqueKeysWithValues: entries.enumerated().map { ($1.url, $0) })
@@ -236,6 +239,8 @@ final class IconViewController: NSViewController, NSCollectionViewDataSource, NS
         if bringsSelectionIntoSight, let first {
             bringsSelectionIntoSight = false
             if !restoration.isPending { bringIntoSight(first.item) }
+        } else if reloaded, couldSee, let first, first.item != firstSelected, !restoration.isPending {
+            bringIntoSight(first.item)  // files came or went before it, and it is on another row
         }
         lastModelSelection = selection
         firstSelected = first?.item
@@ -267,6 +272,7 @@ final class IconViewController: NSViewController, NSCollectionViewDataSource, NS
     /// keeps it with the history entry as the pane leaves the folder). An anchor, not a bare offset: the folder may have gained
     /// or lost items, or tiles a different size, by the time Back brings it again.
     func saveScrollState() -> ScrollState? {
+        guard watchedFolder == context.pane.path else { return nil }
         if case .state(let saved) = waitingScroll { return saved }  // never got to where it was left
         guard !entries.isEmpty, currentFlow != nil else { return nil }
         let clip = scrollView.contentView
