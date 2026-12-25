@@ -308,6 +308,46 @@ struct ClickMapTests {
     }
 
     /// A name that is being typed is kept when the user goes on somewhere else, by a key as by a press.
+    /// The list comes back when the last letter is deleted, and leaves the keyboard in the field; the field used to fetch it back for a
+    /// fifth of a second, from whoever had left it by then, too.
+    @Test("the last letter of a search is deleted and the user leaves at once: the keyboard is where they went", arguments: ["Icons", "List", "Columns", "Gallery"])
+    func theLastLetterDeleted(view: String) async throws {
+        let home = try Self.makeHome()
+        defer { home.delete() }
+        try await SuperExplorerApp.withApp(startPath: home.path("Projects/app"), home: home.path, env: Self.env) { app in
+            try await Self.openTerminal(app, view: view)
+            let files = try await Self.visibleArea(app, 1)
+            let ways: [(String, Int, (SuperExplorerApp) async throws -> Void)] = [
+                ("Esc", 1, { try await $0.key("escape") }),
+                ("⌥⌘2", 2, { try await $0.key("cmd+opt+2") }),
+                ("a click on the files", 1, { try await $0.click(x: files.midX, y: files.maxY - 20) }),
+                ("nothing", 0, { _ in }),
+            ]
+            for round in 0..<3 {
+                for (name, pane, leave) in ways {
+                    try await Self.go(app, to: 1)
+                    try await app.key("cmd+f")
+                    try await app.type("f")
+                    try await app.waitUntil("the hits show") { ($0.feature("search")["count"].int ?? 0) > 0 }
+                    try await app.key("delete")
+                    if round > 0 { try await Task.sleep(for: .milliseconds(60 * round)) }
+                    try await leave(app)
+                    try await app.waitUntil("\(name): the search is over") { $0.feature("search")["active"].bool == false }
+                    // a moment longer than anything that hands the keyboard over by itself
+                    try await Task.sleep(for: .milliseconds(450))
+                    let split = try await Self.split(app)
+                    #expect(split["keyboardPane"].int == pane, "\(view), \(name), round \(round): \(Self.describe(split))")
+                    if pane == 0 {
+                        try await app.type("file-3")
+                        try await app.waitUntil("typing goes on in the field") { $0.feature("search")["field"].string == "file-3" }
+                        try await app.key("escape")
+                        try await app.waitUntil("the search is over") { $0.feature("search")["active"].bool == false }
+                    }
+                }
+            }
+        }
+    }
+
     @Test("the search field or the address bar has the keyboard and the user goes to a folder: the files have it then", arguments: ["cmd+f", "cmd+l"])
     func goingSomewhereEndsTheField(field: String) async throws {
         let home = try Self.makeHome()
@@ -673,6 +713,41 @@ struct ClickMapTests {
                     }
                 }
             }
+        }
+    }
+
+    /// Finder's way: the sheet says why, and the name is there again with what was typed, wherever the user had clicked.
+    @Test("a name that is taken, kept by a click into the terminal: after the sheet it can be put right at once", arguments: ["List", "Columns"])
+    func aTakenNameComesBack(view: String) async throws {
+        let home = try Self.makeHome()
+        defer { home.delete() }
+        try await SuperExplorerApp.withApp(startPath: home.path("Projects/app"), home: home.path, env: Self.env) { app in
+            try await Self.openTerminal(app, view: view)
+            try await Self.go(app, to: 1)
+            let file = home.path("Projects/app/file-1.txt")
+            try await app.click(identifier: "entry:\(file)")
+            try await app.waitUntil("file-1.txt is selected") { $0.focusedWindow?.activeTab?.panes.first?.selectedNames == ["file-1.txt"] }
+            try await app.key("return")
+            try await app.waitUntil("the name is being edited") { $0.feature("fileops")["rename"]["path"].string == file }
+            try await app.type("file-2")
+            let terminal = try await Self.visibleArea(app, 2)
+            try await app.click(x: terminal.midX, y: terminal.midY)
+            try await app.waitUntil("the sheet says that the name is taken") { !$0.feature("fileops")["alert"].isNull }
+            try await app.command("fileops.alert.button-1")
+            try await app.waitUntil("the name is there again") {
+                $0.feature("fileops")["rename"]["text"].string == "file-2.txt" && $0.feature("fileops")["alert"].isNull
+            }
+            let (yes, split) = try await Self.holds(app, pane: 1)
+            #expect(yes, "the name has the keyboard: \(Self.describe(split))")
+            try await app.type("other")
+            try await app.key("return")
+            try await app.waitUntil("the file has the new name") {
+                $0.focusedWindow?.activeTab?.panes.first?.visibleNames.contains("other.txt") == true
+            }
+            // the refused text is used up: the next time the field starts from the name
+            try await app.key("return")
+            try await app.waitUntil("the new name is being edited") { $0.feature("fileops")["rename"]["text"].string == "other.txt" }
+            try await app.key("escape")
         }
     }
 

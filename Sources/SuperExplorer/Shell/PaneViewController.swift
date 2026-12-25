@@ -66,7 +66,7 @@ final class PaneViewController: NSViewController {
 
     /// Rename seam (F1): ask the view the pane shows to edit the name of `url` in place (`RenameableContent`; list now, icon / column later).
     func beginRename(_ url: URL) {
-        guard context.mayEditName else { return }
+        guard context.mayEditName(of: url) else { return }
         (contentController as? RenameableContent)?.beginRename(url)
     }
 

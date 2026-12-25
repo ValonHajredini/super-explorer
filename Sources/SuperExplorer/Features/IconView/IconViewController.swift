@@ -31,6 +31,8 @@ final class IconViewController: NSViewController, NSCollectionViewDataSource, NS
     private var childWatcher: ChildFolderWatcher?
     private var watchedFolder: URL?
     private var lastModelSelection: [URL] = []
+    /// The model selected something new that is not listed yet, or not scrolled to.
+    private var bringsSelectionIntoSight = false
     /// The selection as the user (not the model) last left it, and the two ends of the range ⇧ extends: where a plain click or
     /// ⌘-click landed (anchor) and where the range currently ends (focus).
     private var lastPushedSelection: [URL] = []
@@ -142,7 +144,7 @@ final class IconViewController: NSViewController, NSCollectionViewDataSource, NS
 
     override func viewDidAppear() {
         super.viewDidAppear()
-        if context.isActivePane { view.window?.makeFirstResponder(collectionView) }  // only the active pane's view: another pane of a split tab never takes the keyboard (SP1)
+        context.giveKeyboard(to: collectionView)
         IconViewProbe.current = self
         if let window = view.window {
             observers.removeAll()
@@ -209,15 +211,18 @@ final class IconViewController: NSViewController, NSCollectionViewDataSource, NS
         sectionTitle = entries.isEmpty ? nil : String(localized: "Folders and files")
         if let header { fill(header) }
 
-        // the items the model selects → the grid (scrolling the first one into view when the model, not the user, moved it)
+        // the items the model selects → the grid. What was not selected before is brought into sight as soon as it is listed (a new folder, a
+        // paste): not what the user picked here, and not when a file of the selection only went away while they had scrolled elsewhere (X28)
         let wanted = Set(selection.compactMap { indexByURL[$0] }.map { IndexPath(item: $0, section: 0) })
-        let modelMoved = selection != lastModelSelection
-        if reloaded || wanted != collectionView.selectionIndexPaths {
-            let userAlreadyThere = wanted == collectionView.selectionIndexPaths
-            collectionView.selectionIndexPaths = wanted
-            if modelMoved, !userAlreadyThere, !restoration.isPending, let first = wanted.min() {
-                collectionView.scrollToItems(at: [first], scrollPosition: .nearestVerticalEdge)
-            }
+        let first = wanted.min()
+        if selection != lastModelSelection {
+            let isNew = first.map { !lastModelSelection.contains(entries[$0.item].url) } ?? !selection.isEmpty
+            bringsSelectionIntoSight = isNew && wanted != collectionView.selectionIndexPaths
+        }
+        if reloaded || wanted != collectionView.selectionIndexPaths { collectionView.selectionIndexPaths = wanted }
+        if bringsSelectionIntoSight, let first {
+            bringsSelectionIntoSight = false
+            if !restoration.isPending { bringIntoSight(first.item) }
         }
         lastModelSelection = selection
         if let step = restoration.settle(rowsAreIn: loadState != .loading || !newEntries.isEmpty) { applyScroll(step) }
@@ -262,9 +267,7 @@ final class IconViewController: NSViewController, NSCollectionViewDataSource, NS
         switch step {
         case .top:
             scrollTo(originY: -insetTop)
-            if let first = collectionView.selectionIndexPaths.min() {  // Up: the folder we came from
-                collectionView.scrollToItems(at: [first], scrollPosition: .nearestVerticalEdge)
-            }
+            if let first = collectionView.selectionIndexPaths.min() { bringIntoSight(first.item) }  // Up: the folder we came from
         case .state(let saved):
             var originY = saved.y
             if let anchor = saved.anchor, let index = indexByURL[anchor],
@@ -281,6 +284,22 @@ final class IconViewController: NSViewController, NSCollectionViewDataSource, NS
         let maxY = max(-scrollView.contentInsets.top, collectionView.frame.height + scrollView.contentInsets.bottom - clip.bounds.height)
         clip.scroll(to: NSPoint(x: clip.bounds.origin.x, y: min(max(originY, -scrollView.contentInsets.top), maxY)))
         scrollView.reflectScrolledClipView(clip)
+    }
+
+    /// Scroll no further than it takes to see the whole tile at `index`. Not `scrollToItems(at:scrollPosition: .nearestVerticalEdge)`: on
+    /// macOS 27.2 it does nothing at all (measured; `.bottom` and `.centeredVertically` do scroll), so the name that was typed, a new
+    /// folder, a paste and the folder ⌘↑ comes from were selected out of sight, and a new folder's name never opened (X28).
+    private func bringIntoSight(_ index: Int) {
+        collectionView.layoutSubtreeIfNeeded()  // the tiles of a grid that was just reloaded have no frames until it is laid out
+        guard index >= 0, index < entries.count, let tile = flow.layoutAttributesForItem(at: IndexPath(item: index, section: 0))?.frame,
+            let first = flow.layoutAttributesForItem(at: IndexPath(item: 0, section: 0))?.frame
+        else { return }
+        let bottom = scrollView.contentView.bounds.maxY - scrollView.contentInsets.bottom
+        guard let top = GridScroll.top(
+            toShow: (tile.minY, tile.maxY), seen: (visibleTop, bottom), margin: flow.minimumLineSpacing / 2, isFirstRow: tile.minY < first.maxY)
+        else { return }
+        scrollTo(originY: top - scrollView.contentInsets.top)
+        collectionView.layoutSubtreeIfNeeded()  // the tile is there when this returns: its name may be about to be edited
     }
 
     // MARK: the grid never sits sideways
@@ -470,7 +489,6 @@ final class IconViewController: NSViewController, NSCollectionViewDataSource, NS
         pushSelection()
         anchorURL = anchor
         focusURL = entries[index].url
-        collectionView.scrollToItems(at: [IndexPath(item: index, section: 0)], scrollPosition: .nearestVerticalEdge)
     }
 
     /// Typing a name (X14): the item it picks is the only one selected — through the model, like a click — becomes the ⇧ anchor
@@ -480,7 +498,7 @@ final class IconViewController: NSViewController, NSCollectionViewDataSource, NS
         let path = IndexPath(item: index, section: 0)
         collectionView.selectionIndexPaths = [path]
         pushSelection()
-        collectionView.scrollToItems(at: [path], scrollPosition: .nearestVerticalEdge)
+        bringIntoSight(index)
     }
 
     private func extendSelection(_ direction: GridSelection.Direction) {
@@ -488,7 +506,9 @@ final class IconViewController: NSViewController, NSCollectionViewDataSource, NS
         let focus = focusURL.flatMap { indexByURL[$0] } ?? collectionView.selectionIndexPaths.max()?.item ?? 0
         let columns = metrics.columnCount(
             forWidth: collectionView.bounds.width, spacing: flow.minimumInteritemSpacing, inset: flow.sectionInset.left)
-        selectRange(to: GridSelection.move(focus, direction, count: entries.count, columns: columns))
+        let index = GridSelection.move(focus, direction, count: entries.count, columns: columns)
+        selectRange(to: index)
+        bringIntoSight(index)  // (a ⇧-click never scrolls: its tile is under the pointer)
     }
 
     // MARK: rename in place (F1's seam)
@@ -512,9 +532,13 @@ final class IconViewController: NSViewController, NSCollectionViewDataSource, NS
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in self?.beginRename(url, attemptsLeft: attemptsLeft - 1) }
             return
         }
-        collectionView.scrollToItems(at: [IndexPath(item: index, section: 0)], scrollPosition: .nearestVerticalEdge)
-        collectionView.layoutSubtreeIfNeeded()
-        guard let field = nameField(for: url) else { return }
+        bringIntoSight(index)
+        guard let field = nameField(for: url) else {
+            // its tile comes with the next layout
+            guard attemptsLeft > 0 else { return }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in self?.beginRename(url, attemptsLeft: attemptsLeft - 1) }
+            return
+        }
         InlineRename.begin(field: field, entry: entries[index], restoreFocus: collectionView, context: context)
     }
 

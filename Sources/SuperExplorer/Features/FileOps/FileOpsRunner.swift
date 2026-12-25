@@ -182,7 +182,7 @@ enum FileOpsRunner {
 
     /// Open the field again on the same entry with the text the user had typed.
     private static func retryRename(_ url: URL, typed: String, ctx: CommandContext) {
-        InlineRenameDraft.text[url.fileNormalized] = typed
+        InlineRenameDraft.keep(typed, for: url)
         ctx.window.beginRename(url, in: ctx.paneID)
     }
 
@@ -218,9 +218,24 @@ enum FileOpsRunner {
     }
 }
 
-/// The text a rename field starts with when it is opened again after a refused name (`url` → what was typed). Consumed once.
+/// The text a rename field starts with when it is opened again after a refused name: what was typed. Consumed once, and forgotten when the
+/// field did not open (the item went meanwhile): the next rename of that name, much later, starts from the name.
+@MainActor
 enum InlineRenameDraft {
-    @MainActor static var text: [URL: String] = [:]
+    private static var kept: (url: URL, text: String, until: TimeInterval)?
+
+    static func keep(_ text: String, for url: URL) { kept = (url.fileNormalized, text, ProcessInfo.processInfo.systemUptime + 3) }
+
+    static func isKept(for url: URL) -> Bool {
+        guard let kept else { return false }
+        return kept.url == url.fileNormalized && kept.until > ProcessInfo.processInfo.systemUptime
+    }
+
+    static func take(for url: URL) -> String? {
+        guard isKept(for: url) else { return nil }
+        defer { kept = nil }
+        return kept?.text
+    }
 }
 
 /// Waits (bounded) until a folder's listing contains given items: the operation has finished on disk, the listing has to catch up

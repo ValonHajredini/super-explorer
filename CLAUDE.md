@@ -486,7 +486,8 @@ failures as `NSAlert` sheets (`FileOpAlerts`: "You can’t paste “Alpha” her
   starts one from anywhere.
   **A name that opens later than it was asked for asks again whether the user is still there (X28)**: the slow click opens it after the double-click interval, a new item's
   once it is listed (up to 2 s). By then a key may have taken the user to the terminal, the other pane or the search field, and the name would take the keyboard back from
-  there: `SlowClickRename.filesHaveTheKeyboard` and `PaneContext.mayEditName` say no. (A local event monitor does not hear of a key that `KeyRouter` took — Tab, Space,
+  there: `SlowClickRename.filesHaveTheKeyboard` and `PaneContext.mayEditName(of:)` say no. Only a refused name (`InlineRenameDraft`: kept 3 s, used once) comes back
+  wherever the user is, as in Finder: a sheet has just told them. (A local event monitor does not hear of a key that `KeyRouter` took — Tab, Space,
   Return, ⌃Tab: `sendEvent` returns before AppKit asks the monitors. Never cancel something "at the next key" with a monitor alone.)
 - **Trash**: `FileManager.trashItem(at:resultingItemURL:)` (the resulting URL goes in the journal), never the home folder, a volume or the startup disk; Finder's
   "move to trash" sound as an `AudioServices` system sound, which macOS itself silences when System Settings turns interface sounds off (`TrashSound` reads no preference). Under e2e `SE_TRASH_DIR` replaces the real Trash (`Trasher.folder`).
@@ -541,7 +542,9 @@ column is a press on the table — `fitFiller()` sets it by hand, `columnAutores
   `table.registerForDraggedTypes` / `setDraggingSourceOperationMask` — nothing in `ListTableView` has to change; the other cells keep drawing the rectangle.
 - **Live update.** A refresh is a diff (`ListDiff.between`: common prefix / suffix + `CollectionDifference` on the middle, ≤ 3000 changed): rows are
   inserted / removed / reloaded in place, so the selection, anchor and scroll position stay and nothing flickers; a different folder or a re-sort that moved
-  everything `reloadData`s and puts the selection back from the model.
+  everything `reloadData`s and puts the selection back from the model. **The model may select what the folder does not list yet** (a rename: the pane follows the
+  journal at once, the listing comes some milliseconds later): `syncSelection` leaves the rows as they are and selects it when it comes (`needsSelectionRestore`, X28).
+  It used to take the empty answer for the whole one: after every rename in the list no row was highlighted and ↓ went to the top.
 - **Big folders** (measured, 100,300 entries, debug build; numbers are in the L1 report): `getattrlistbulk` listing (`BulkListing`) ≈ 0.2–0.3 s. It answers
   **only on APFS and HFS+**, and returns `nil` — the caller then lists with `FileManager`, as before L1 — for every other volume (exFAT / FAT / SMB / NFS: the raw
   call also returns the AppleDouble `._name` files that `FileManager` and Finder never list — measured on exFAT, 6,024 names for 3,012 files), a folder it may not
@@ -1173,6 +1176,11 @@ grey while the window is inactive).
   the tiles' live highlight follows it (`bandRect`, grown in `mouseDragged` / `mouseUp`). Tiles are at least `IconGridMetrics.itemSpacing` /
   `lineSpacing` (12 pt) apart, a plain click inside a multi-selection collapses it on mouse-up (also ours — the collection view does not).
   The controller pushes the selection into the model and follows the model back (Up, ⌘A…); the anchor/focus of ⇧ are view-local.
+- **What gets selected comes into sight (X28)** — a typed name, ⇧ + arrow, a new folder, a paste, a renamed file, the folder ⌘↑ comes from — through `bringIntoSight(_:)`
+  (Core `GridScroll`: no further than it takes; the first row brings the header along), **never `scrollToItems(at:scrollPosition: .nearestVerticalEdge)`: on macOS 27.2 it
+  does nothing at all** (measured; `.bottom` and `.centeredVertically` do scroll), so all of those were selected out of sight and a new folder's name did not even open.
+  Only what was not selected before scrolls the grid: a ⇧-click never does (its tile is under the pointer), nor does a file of the selection that went away
+  while the user had scrolled on. `X28_InSightTests` asks the same of all four views.
   ⌘O / ⌘↓ / double-click open through `file.open`, as in the list (Return renames since F1).
 - **Icon size:** the slider at the right of the status bar (a `statusItems` contribution, `status.icon-size`, only while the active pane shows icons;
   32–256 pt, default 64 like Finder) + View ▸ Make Icons Bigger / Smaller (±16). One value for the whole app, remembered in settings namespace
@@ -1541,7 +1549,9 @@ results instead of its folder; Esc, an emptied field, Back or navigating away br
 - **Live results:** this app's own file operations search again (`FileJournal.didRecord` → `generation`); another app's changes reach the results through
   `SearchTreeWatcher` (one recursive FSEvents stream on the root while a walk scope is shown, folder-level events, 0.5 s): the hits that are gone leave the list
   (`SearchSession.dropVanished`, one `lstat` per hit, off the main thread). New files from elsewhere are not added until the next search; This Mac is not watched.
-- **Keyboard:** ⌫ over the last letter ends the search but keeps the keyboard in the field (the list that comes back would take it), so typing goes on there.
+- **Keyboard:** ⌫ over the last letter ends the search but keeps the keyboard in the field, so typing goes on there: the list that comes back asks before it takes
+  the keyboard (`PaneContext.giveKeyboard(to:)` → `SearchFieldBinder.keepsKeyboard()`), and gets it when the user has left the field by then. (The field used to fetch it
+  back for 0.2 s, also from who had just pressed Esc or clicked into the files: X28.)
 - **Narrow windows:** nothing in the results view may widen the window: the scope bar lets go of the folder count, the "Search in" label, S2's accessories and the
   skip switch (stack visibility priorities 100–400, below the window's 500), the folder's name in the first segment is shortened in the middle, the count lines
   truncate. The magnifier menu also holds the skip switch (`search.skip-heavy`), so it is a visible choice before anything is typed.
@@ -1974,7 +1984,7 @@ a caller says another), a view takes its own `PaneContext`.
 - **The active pane and the keyboard never part.** (1) The pane the keyboard goes into becomes the active one: the grid observes
   `NSWindow.firstResponder` (`SplitGridView.onKeyboardMoved` → `activatePane`) — a Full Keyboard Access Tab walk, VoiceOver, any
   `makeFirstResponder`. Not while the window is being put on screen (`isVisible` is still false when AppKit picks a first key view of its
-  own — that would undo the restored active pane). (2) **A pane view takes the keyboard in `viewDidAppear` only when it is the active pane's**
+  own — that would undo the restored active pane). (2) **A pane view takes the keyboard in `viewDidAppear` only when it is the active pane's** — it calls `context.giveKeyboard(to:)`
   (`PaneContext.isActivePane`; list, icon, column and gallery views do) — a new view kind must do the same, or a pane that appears steals
   the keyboard, and with (1) the active pane. (3) A layout change or closing a pane first ends a text field being edited in the grid
   (`SplitActions.finishEditing`: the rename field commits, as a click elsewhere would) — the rebuild would drop the typed name.

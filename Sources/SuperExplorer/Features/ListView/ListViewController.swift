@@ -185,7 +185,7 @@ final class ListViewController: NSViewController, NSTableViewDataSource, NSTable
 
     override func viewDidAppear() {
         super.viewDidAppear()
-        if context.isActivePane { view.window?.makeFirstResponder(table) }  // only the active pane's view: another pane of a split tab never takes the keyboard (SP1)
+        context.giveKeyboard(to: table)
     }
 
     // MARK: model → table
@@ -269,8 +269,11 @@ final class ListViewController: NSViewController, NSTableViewDataSource, NSTable
 
     private func syncSelection(to selection: [URL], anchor: URL?) {
         if !needsSelectionRestore, selection == lastPushedURLs { return }
-        needsSelectionRestore = false
         let wanted = rows(of: selection)
+        // What the folder does not list yet is selected when it comes: a file that was just renamed (the pane knows the new name before the
+        // listing does) had no highlight any more, and ↓ went to the top of the list (X28). Until then the rows stay as they are.
+        needsSelectionRestore = wanted.count < selection.count
+        if wanted.isEmpty, !selection.isEmpty { return }
         lastPushedURLs = selection
         lastPushedRows = wanted
         anchorRow = anchor.flatMap { row(of: $0) } ?? wanted.last

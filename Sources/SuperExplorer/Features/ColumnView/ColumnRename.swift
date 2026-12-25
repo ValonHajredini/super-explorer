@@ -16,7 +16,7 @@ extension ColumnViewController: RenameableContent {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in self?.beginRename(url, attemptsLeft: attemptsLeft - 1) }
             return
         }
-        guard context.mayEditName else { return }  // the user went on while the item was not listed yet
+        guard context.mayEditName(of: url) else { return }  // the user went on while the item was not listed yet
         browser.scrollRowToVisible(place.row, inColumn: place.column)
         guard let table = columnTable(place.column) else { return }
         let field = NSTextField(string: place.entry.name)
@@ -26,7 +26,7 @@ extension ColumnViewController: RenameableContent {
         renameField = field
 
         let entry = place.entry
-        let draft = InlineRenameDraft.text.removeValue(forKey: entry.url.fileNormalized)
+        let draft = InlineRenameDraft.take(for: entry.url)
         let ctx = context.window.commandContext(paneID: paneID)
         let session = InlineRename.begin(field: field, url: entry.url, isFolder: entry.isDirectory, text: draft, restoreFocus: browser) {
             [weak self, weak field] outcome in
@@ -82,7 +82,7 @@ extension ColumnViewController: RenameableContent {
         DispatchQueue.main.async { [weak self, weak field] in
             guard let self else { return }
             // a key may have taken the user somewhere else in that turn (X28)
-            guard context.mayEditName else { return InlineRename.leave(renaming) }
+            guard context.mayEditName(of: renaming.url) else { return InlineRename.leave(renaming) }
             // the row may have gone, or the field been taken away, in the meantime
             let place = self.place(of: renaming.url.fileNormalized)
             let alive = place != nil && field?.superview != nil

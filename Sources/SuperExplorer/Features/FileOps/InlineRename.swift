@@ -234,8 +234,8 @@ final class InlineRename: NSObject, NSTextFieldDelegate {
 extension InlineRename {
     /// What a view calls to rename `entry`: `field` shows its name. The result goes through Finder's rules (`FileOpsRunner.finishRename`).
     static func begin(field: NSTextField, entry: FileEntry, restoreFocus: NSView?, context: PaneContext) {
-        let draft = InlineRenameDraft.text.removeValue(forKey: entry.url.fileNormalized)
-        guard context.mayEditName else { return }  // the view waited for the item to be listed, and the user went on meanwhile
+        guard context.mayEditName(of: entry.url) else { return }  // the view waited for the item to be listed, and the user went on meanwhile
+        let draft = InlineRenameDraft.take(for: entry.url)
         let ctx = context.window.commandContext(paneID: context.paneID)
         begin(field: field, url: entry.url, isFolder: entry.isDirectory, text: draft, restoreFocus: restoreFocus) { outcome in
             FileOpsRunner.finishRename(outcome, url: entry.url, isFolder: entry.isDirectory, ctx: ctx)

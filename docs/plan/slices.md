@@ -570,11 +570,15 @@ much memory" (39.5 GB, after some days with thirteen tabs).*
 - After Tab in a name that is being edited the name is kept and the arrow keys move through the files again (they were dead until a click).
   A new folder's name opens for editing in the column view as well.
 - With nothing selected in the icon view, an arrow key selects the first item (↑ / ←: the last).
+- What gets selected can be seen: in the icon view, too, the files scroll to a name that is typed, a new folder, a pasted or renamed file and the
+  folder ⌘↑ comes from (they were selected out of sight, and a new folder's name could not be typed).
+- A file that was renamed in the list stays highlighted, and the arrow keys go on from it (they went to the top of the list).
+- A name that is refused because it is taken comes back with what was typed, also when the user had kept it by a click into the terminal.
 - Going into a folder and back, opening a tab, and stepping through files with the preview open cost the app less, and leave next to nothing behind.
 - A tab behind another one costs next to nothing: the terminal in it is not painted all the time and its folder is not measured again and again.
   The moment it comes forward it shows what happened meanwhile.
 - An install, a build or a checkout that writes thousands of files below an open project does not make the window stutter.
-- Lane: Core `LauncherFits`, `MeasuredFolders`, `Observing/`, `PanePress`, `Terminal/TerminalActivity`; `Features/Launcher`, `Features/SplitView`, `Features/Search`
+- Lane: Core `LauncherFits`, `MeasuredFolders`, `Observing/`, `PanePress`, `GridScroll`, `Terminal/TerminalActivity`; `Features/Launcher`, `Features/SplitView`, `Features/Search`
   (`ToolbarSearchField`), `Features/Volumes`, `Features/StatusBar`, `Features/Preview`, `Features/Terminal` (Core `Terminal/ScreenDrawing`),
   `Features/FolderSize`, `Shell/ShownWindow`.
 

@@ -299,26 +299,20 @@ final class SearchFieldBinder: NSObject, NSSearchFieldDelegate, NSMenuDelegate {
         context.search.setQuery(field.stringValue, in: paneID)
         // Emptying the field (⌫ over the last letter) ends the search and the folder's list comes back — and a list takes the
         // keyboard when it appears. The user is still typing here (Finder keeps the field), so the keyboard stays in the field.
-        if wasSearching, field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, field.currentEditor() != nil {
-            keepKeyboardInField()
-        }
+        // (Every change comes here twice, as the field's action and as its notification: the second finds the search ended.)
+        let isEmpty = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        if wasSearching || !isEmpty { wasEmptied = isEmpty }
     }
 
-    /// Takes the keyboard back for the field while the pane swaps the results for its list (that takes a display pass or two).
-    private func keepKeyboardInField() {
-        Task { @MainActor [weak self] in
-            for _ in 0..<12 {
-                try? await Task.sleep(for: .milliseconds(16))
-                guard let self, let field = self.field, let window = field.window else { return }
-                guard field.currentEditor() == nil else { continue }
-                // only from the list that just appeared: a click somewhere else meanwhile is the user's choice
-                guard window.firstResponder is NSTableView || window.firstResponder is NSCollectionView || window.firstResponder === window
-                else { return }
-                window.makeFirstResponder(field)
-                let end = (field.stringValue as NSString).length
-                field.currentEditor()?.selectedRange = NSRange(location: end, length: 0)
-            }
-        }
+    /// The search was ended by emptying the field, and the folder's list is about to come back.
+    private var wasEmptied = false
+
+    /// Asked once, by the list as it appears: is the user still typing in the field? Whoever pressed Esc or clicked into the files in the
+    /// meantime is not. (The list used to take the keyboard and the field to fetch it back for a fifth of a second — also from who had
+    /// just left it, X28.)
+    func keepsKeyboard() -> Bool {
+        defer { wasEmptied = false }
+        return wasEmptied && hasKeyboard
     }
 
     @objc private func pickScope(_ sender: NSMenuItem) {
@@ -395,6 +389,9 @@ extension SearchStore {
 
     /// ⌘F.
     func focusField() { binder.focus() }
+
+    /// The list that comes back because the field was emptied leaves the keyboard there (`SearchFieldBinder.keepsKeyboard`).
+    func fieldKeepsKeyboard() -> Bool { binder.keepsKeyboard() }
 
     /// Closes the pane's search and, when asked, puts the keyboard back in the folder's list.
     func endSearch(in paneID: PaneID, focusPane: Bool) {

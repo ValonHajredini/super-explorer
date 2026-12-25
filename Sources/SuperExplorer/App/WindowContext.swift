@@ -36,6 +36,15 @@ struct PaneContext {
     var isActivePane: Bool { model.activeTab.activePaneID == paneID }
 }
 
+extension PaneContext {
+    /// The pane's view has appeared: `view` in it gets the keyboard, so arrows and Return work without a click. Only in the active pane
+    /// (`isActivePane`), and not while the user is still typing in the search field whose last letter they deleted.
+    func giveKeyboard(to view: NSView) {
+        guard isActivePane, !window.search.fieldKeepsKeyboard() else { return }
+        view.window?.makeFirstResponder(view)
+    }
+}
+
 /// What a command (and a context-menu item) runs against: window, pane, folder and selection.
 struct CommandContext {
     let window: WindowContext

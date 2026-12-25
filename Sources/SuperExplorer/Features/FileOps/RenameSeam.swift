@@ -27,11 +27,13 @@ extension CommandContext {
 }
 
 extension PaneContext {
-    /// May a name open for editing in this pane now? The name of a new folder does so only once the listing shows it, up to two seconds after
-    /// it was asked for. By then the user may have gone on, to the terminal or into the search field: the name must not take the keyboard
-    /// away from there (X28).
-    var mayEditName: Bool {
-        isActivePane && (!window.commandContext(paneID: paneID).isEditingText || window.splitGrid?.keyboardPane == paneID)
+    /// May the name of `url` open for editing in this pane now? The name of a new folder does so only once the listing shows it, up to two
+    /// seconds after it was asked for. By then the user may have gone on, to the terminal or into the search field: the name must not take
+    /// the keyboard away from there (X28). A name that was refused comes back wherever the keyboard is, as in Finder: the user has just
+    /// been told about it in a sheet.
+    func mayEditName(of url: URL) -> Bool {
+        InlineRenameDraft.isKept(for: url)
+            || isActivePane && (!window.commandContext(paneID: paneID).isEditingText || window.splitGrid?.keyboardPane == paneID)
     }
 }
 
