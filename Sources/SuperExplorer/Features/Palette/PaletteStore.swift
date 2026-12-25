@@ -23,10 +23,8 @@ final class PaletteStore {
 
     /// What went to the Trash (and everything inside it) is not a place to go back to.
     func forget(trashed: [URL]) {
-        let gone = trashed.map { PathUtil.normalize($0.path) }
-        let inside = recents.folders.filter { folder in
-            gone.contains { PathRebase.isSameOrInside(PathUtil.normalize(folder), of: $0) }
-        }
+        let gone = TrashedPathTable(trashed)
+        let inside = recents.folders.filter(gone.holds)
         change { $0.forget(Set(inside)) }
     }
 

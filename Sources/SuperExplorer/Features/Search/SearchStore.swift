@@ -116,7 +116,7 @@ final class SearchStore {
         context.model.viewMakesRoom(pane.id, for: nil)
         // the pane shows results now: what was selected in the folder is not on screen any more
         context.model.paneEntries(pane.id).setOverride([])
-        if !pane.selection.isEmpty { context.model.setSelection(pane.id, []) }
+        if !pane.selection.isEmpty { context.model.setSelection(pane.id, [], byUser: false) }
         run(session, key: key)
     }
 
@@ -137,7 +137,7 @@ final class SearchStore {
         guard pane.path == session.root else { return }
         let kept = pane.selection.filter { $0.parentFolder == session.root }
         let restored = kept.isEmpty ? session.selectionBefore : kept
-        if restored != pane.selection { model.setSelection(pane.id, restored) }
+        if restored != pane.selection { model.setSelection(pane.id, restored, byUser: false) }
     }
 
     // MARK: walking
@@ -197,7 +197,7 @@ final class SearchStore {
         if replaced || session.status == .done, !pane.selection.isEmpty {
             let present = Set(entries.map(\.url))
             let kept = pane.selection.filter { present.contains($0) }
-            if kept != pane.selection { context.model.setSelection(pane.id, kept) }
+            if kept != pane.selection { context.model.setSelection(pane.id, kept, byUser: false) }
         }
     }
 

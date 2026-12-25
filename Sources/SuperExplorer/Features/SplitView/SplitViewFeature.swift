@@ -169,9 +169,12 @@ enum PaneActivation {
         guard let hit = frameView.hitTest(frameView.convert(event.locationInWindow, from: nil)), hit.isDescendant(of: grid),
             let id = grid.paneID(containing: hit), !hit.isInside(PaneCloseButton.self)
         else { return }
+        let onControl = hit.isPartOfControl
+        // a press beside the name that is being typed ends it and keeps it, as in Finder — also where nothing takes the keyboard by itself (the
+        // big picture of the gallery, the strips on top), and before a right-click builds its menu
+        if !onControl, InlineRename.isEditing(in: grid), !InlineRename.isField(hit) { SplitActions.finishEditing(in: context) }
         let wasActive = id == context.model.activeTab.activePaneID
         if !wasActive { context.model.activatePane(id) }
-        let onControl = hit.isPartOfControl
         // the view that was pressed may take the keyboard by itself (a list, a name being edited): look once the press has been handled
         DispatchQueue.main.async { [weak window, weak hit] in
             window?.contentViewController?.paneController(id)?.takeKeyboard(pressed: hit, paneWasActive: wasActive, onControl: onControl)

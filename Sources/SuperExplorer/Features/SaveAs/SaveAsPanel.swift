@@ -123,6 +123,7 @@ enum SaveAs {
         let tags = tagNames.map { names in names.map { FinderTag(name: $0, color: TagStore.shared.color(named: $0)) } }
         let window = context.window.window
         let folder = destination.parentFolder
+        let arrivals = Arrivals()
         let center = TransferCenter.shared
         let transfer = center.begin(kind: .copy, sources: [source], destination: folder, window: window)
         Task {
@@ -152,17 +153,8 @@ enum SaveAs {
                 FileOpAlerts.shared.show(
                     title: String(localized: "“\(landed.lastPathComponent)” was saved, but its tags couldn’t be set."), on: window)
             }
-            await reveal(landed, in: context)
+            await arrivals.select([landed], in: landed.parentFolder, pane: context.paneID)
         }
-    }
-
-    /// The copy is selected when the pane shows the folder it landed in.
-    private static func reveal(_ url: URL, in ctx: CommandContext) async {
-        let folder = url.parentFolder
-        guard let pane = ctx.model.pane(ctx.paneID), pane.listsFolder, pane.path == folder else { return }
-        await ListingWaiter.wait(for: [url], in: folder)
-        guard let now = ctx.model.pane(ctx.paneID), now.path == folder else { return }
-        ctx.model.setSelection(ctx.paneID, [url])
     }
 
     // MARK: test seam (e2e)

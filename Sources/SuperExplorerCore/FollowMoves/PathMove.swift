@@ -23,29 +23,21 @@ public enum PathRebase {
     /// Where `url` is after `moves` happened together. **One move applies, never a chain**: when several contain the path the
     /// innermost (longest `from`) wins — `/a` → `/b` together with `/a/c` → `/x` leave `/a/c/d` at `/x/d` — and a path that was
     /// just moved *to* `/b` is not moved again by a `/b` → `/c` that belongs to another item. A move of `/` or onto itself is ignored.
-    public static func rebase(_ url: URL, _ moves: [PathMove]) -> URL {
-        let path = PathUtil.normalize(url.path)
-        guard let best = innermost(containing: path, in: moves) else { return url }
-        let from = PathUtil.normalize(best.from.path)
-        let tail = path.dropFirst(from.count)  // "" or "/inner/…"
-        return PathUtil.url(PathUtil.normalize(best.to.path) + tail)
+    /// (For one path. Whoever has several makes ONE `PathMoveTable` and asks that.)
+    public static func rebase(_ url: URL, _ moves: [PathMove]) -> URL { PathMoveTable(moves).rebase(url) }
+
+    /// `rebase` over a list, leaving what no move touches alone.
+    public static func rebase(_ urls: [URL], _ moves: [PathMove]) -> [URL] {
+        let table = PathMoveTable(moves)
+        return urls.map(table.rebase)
     }
 
-    /// `rebase` over a list, leaving what no move touches alone; `nil` entries stay `nil`.
-    public static func rebase(_ urls: [URL], _ moves: [PathMove]) -> [URL] { urls.map { rebase($0, moves) } }
-
-    /// The move that applies to `path`, if any (the innermost one).
-    static func innermost(containing path: String, in moves: [PathMove]) -> PathMove? {
-        var best: PathMove?
-        var bestLength = -1
-        for move in moves {
-            let from = PathUtil.normalize(move.from.path)
-            if from == "/" || from == PathUtil.normalize(move.to.path) { continue }
-            guard isSameOrInside(path, of: from), from.count > bestLength else { continue }
-            best = move
-            bestLength = from.count
+    /// `path` (normalised) itself, then each folder it is in, the innermost first. Never `/` above something else.
+    static func upwards(from path: String) -> some Sequence<Substring> {
+        sequence(first: path[...]) { inner in
+            guard let slash = inner.utf8.lastIndex(of: UInt8(ascii: "/")), slash != inner.startIndex else { return nil }
+            return inner[..<slash]
         }
-        return best
     }
 
     // MARK: what a journal entry means for paths
@@ -72,23 +64,70 @@ public enum PathRebase {
 
     /// Where a folder that is `path` (or has `path` inside it) goes when `trashed` went to the Trash: the folder that held the
     /// OUTERMOST trashed item on the way — that one certainly still exists. `nil` when `path` is not affected.
-    public static func landing(of path: URL, trashed: [URL]) -> URL? {
-        let here = PathUtil.normalize(path.path)
-        var outermost: String?
-        for gone in trashed {
-            let g = PathUtil.normalize(gone.path)
-            guard g != "/", isSameOrInside(here, of: g) else { continue }
-            if outermost == nil || g.count < outermost!.count { outermost = g }
-        }
-        return outermost.map { PathUtil.url($0).parentFolder }
-    }
+    public static func landing(of path: URL, trashed: [URL]) -> URL? { TrashedPathTable(trashed).landing(of: path) }
 
     /// `selection` without the trashed items and whatever was inside them.
     public static func withoutTrashed(_ selection: [URL], trashed: [URL]) -> [URL] {
-        let gone = trashed.map { PathUtil.normalize($0.path) }
-        return selection.filter { url in
-            let p = PathUtil.normalize(url.path)
-            return !gone.contains { isSameOrInside(p, of: $0) }
+        let table = TrashedPathTable(trashed)
+        return selection.filter { !table.holds($0.path) }
+    }
+}
+
+/// Moves made together, looked up by where they came from. After every move or rename the app asks it for each path it remembers: what is
+/// selected in every tab, a history of 200 folders, the views of 2,000 — and a path only walks up its own folders to find out. Compared with
+/// the moves one by one, 1,000 selected files moved to another folder held the main thread for ten seconds (X28).
+public struct PathMoveTable: Sendable {
+    private let destinations: [Substring: String]
+    /// The folders something was moved out of.
+    private let left: Set<Substring>
+
+    public init(_ moves: [PathMove]) { self.init(moves.lazy.map { ($0.from.path, $0.to.path) }) }
+
+    public init(_ moves: some Collection<(from: String, to: String)>) {
+        var destinations: [Substring: String] = [:]
+        var left: Set<Substring> = []
+        destinations.reserveCapacity(moves.count)
+        for move in moves {
+            let from = PathUtil.normalize(move.from), to = PathUtil.normalize(move.to)
+            if from == "/" || from == to || destinations[from[...]] != nil { continue }
+            destinations[from[...]] = to
+            left.insert(PathRebase.upwards(from: from).dropFirst().first { _ in true } ?? "/")
         }
+        self.destinations = destinations
+        self.left = left
+    }
+
+    public var isEmpty: Bool { destinations.isEmpty }
+
+    /// Did `folder` move, or something that was in it?
+    public func touches(folder: String) -> Bool { left.contains(PathUtil.normalize(folder)[...]) || destination(of: folder) != nil }
+
+    /// Where the item at `path` is now (the rules of `PathRebase.rebase`); `nil` when no move touches it.
+    public func destination(of path: String) -> String? {
+        guard !destinations.isEmpty else { return nil }
+        let path = PathUtil.normalize(path)
+        for folder in PathRebase.upwards(from: path) {
+            if let to = destinations[folder] { return PathUtil.normalize(to + path[folder.endIndex...]) }
+        }
+        return nil
+    }
+
+    public func rebase(_ url: URL) -> URL { destination(of: url.path).map(PathUtil.url) ?? url }
+}
+
+/// What went to the Trash together, looked up the same way.
+public struct TrashedPathTable: Sendable {
+    private let gone: Set<Substring>
+
+    public init(_ trashed: [URL]) { gone = Set(trashed.map { PathUtil.normalize($0.path)[...] }) }
+
+    /// Is this one of the trashed items, or was it in one?
+    public func holds(_ path: String) -> Bool { PathRebase.upwards(from: PathUtil.normalize(path)).contains(where: gone.contains) }
+
+    /// `PathRebase.landing`.
+    public func landing(of url: URL) -> URL? {
+        var outermost: Substring?
+        for folder in PathRebase.upwards(from: PathUtil.normalize(url.path)) where folder != "/" && gone.contains(folder) { outermost = folder }
+        return outermost.map { PathUtil.url(String($0)).parentFolder }
     }
 }

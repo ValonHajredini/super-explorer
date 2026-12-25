@@ -290,12 +290,9 @@ public struct GroupBook: Equatable, Sendable {
     /// is gone with it, and a group that lost its last folder this way goes too — a group the user emptied himself stays.
     @discardableResult
     public mutating func forget(trashed: [String]) -> Bool {
-        let gone = trashed.map(Self.key)
+        let gone = Set(trashed.map { Self.key($0)[...] })
         guard !gone.isEmpty else { return false }
-        func isGone(_ path: String) -> Bool {
-            let key = Self.key(path)
-            return gone.contains { key == $0 || key.hasPrefix($0 == "/" ? "/" : $0 + "/") }
-        }
+        func isGone(_ path: String) -> Bool { PathRebase.upwards(from: Self.key(path)).contains(where: gone.contains) }
         let before = groups
         groups = groups.compactMap { group in
             if isGone(group.parent) { return nil }
@@ -433,26 +430,6 @@ public enum GroupPopoverLayout {
         let matcher = NameMatcher(query: query.trimmingCharacters(in: .whitespacesAndNewlines))
         if matcher.isEmpty { return folders }
         return folders.filter { matcher.matches(PathUtil.url($0.path).lastPathComponent) }
-    }
-}
-
-/// "A folder was renamed or moved: everything at or under it is now at or under its new place" for the paths a group keeps.
-/// (U1's `PathRebase` is the app-wide version; this one is what groups use until it is on main and says the same.)
-public enum GroupMoves {
-    /// Where `path` is after `moves` (`from` → `to`, all made together). One move applies, never a chain: the innermost one that
-    /// contains the path wins, and a name that merely starts the same is not inside. A move of `/` or onto itself is ignored.
-    public static func rebase(_ path: String, _ moves: [(from: String, to: String)]) -> String {
-        let p = PathUtil.normalize(path)
-        var best: (from: String, to: String)?
-        for move in moves {
-            let from = PathUtil.normalize(move.from)
-            let to = PathUtil.normalize(move.to)
-            if from == "/" || from == to { continue }
-            guard p == from || p.hasPrefix(from + "/") else { continue }
-            if best == nil || from.count > best!.from.count { best = (from, to) }
-        }
-        guard let best else { return path }
-        return PathUtil.normalize(best.to + p.dropFirst(best.from.count))
     }
 }
 

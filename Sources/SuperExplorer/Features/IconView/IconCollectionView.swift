@@ -17,6 +17,8 @@ class IconCollectionView: NSCollectionView {  // not final: the gallery's strip 
     var onExtend: ((GridSelection.Direction) -> Void)?
     /// Called after the selection was changed by something the controller did not do itself (the menu selecting an item).
     var onSelectionChanged: (() -> Void)?
+    /// A tile whose name is being edited has left the screen, or is about to show another file (X28).
+    var onNameLosesTile: ((IconItemView) -> Void)?
     /// Drag and drop (D1, `Features/DragDrop`): the files dragged out of the tiles, the drops onto them, spring-loading.
     var dragDrop: GridDragDrop?
     /// Does a rubber band (this view's coordinates) touch the icon or the name of the item at this place (MS1)?

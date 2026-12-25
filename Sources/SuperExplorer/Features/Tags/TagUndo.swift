@@ -66,7 +66,8 @@ enum TagUndo {
         guard !following else { return }
         following = true
         FollowMoves.shared.register("tags-undo", onMoves: { moves in
-            for step in live.allObjects { step.files = step.files.map { $0.moved(moves) } }
+            let table = PathMoveTable(moves)
+            for step in live.allObjects { step.files = step.files.map { $0.moved(table) } }
         })
     }
 }
@@ -79,7 +80,7 @@ final class TagUndoStep: NSObject {
         let before: [String]
         let after: [String]
 
-        func moved(_ moves: [PathMove]) -> File { File(url: PathRebase.rebase(url, moves), before: before, after: after) }
+        func moved(_ moves: PathMoveTable) -> File { File(url: moves.rebase(url), before: before, after: after) }
     }
 
     var files: [File]

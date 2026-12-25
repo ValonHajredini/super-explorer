@@ -93,7 +93,7 @@ final class TerminalViewController: NSViewController, FocusableContent {
     override func viewDidAppear() {
         super.viewDidAppear()
         refresh()
-        if context.isActivePane { view.window?.makeFirstResponder(focusTarget) }
+        context.giveKeyboard(to: focusTarget)
     }
 }
 

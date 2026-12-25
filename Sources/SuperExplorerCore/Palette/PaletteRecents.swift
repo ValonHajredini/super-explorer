@@ -40,9 +40,8 @@ public struct PaletteRecents: Codable, Equatable, Sendable {
 
     /// Folders that were renamed or moved in the app follow; two that become the same one merge.
     public mutating func follow(_ moves: [PathMove]) {
-        self = PaletteRecents(
-            commands: commands,
-            folders: folders.map { PathRebase.rebase(PathUtil.url($0), moves).path }.filter { !PinnedFolders.isInTrash($0) })
+        let table = PathMoveTable(moves)
+        self = PaletteRecents(commands: commands, folders: folders.map { table.destination(of: $0) ?? $0 }.filter { !PinnedFolders.isInTrash($0) })
     }
 
     /// Forget these (deleted, trashed, on a disk that is gone).

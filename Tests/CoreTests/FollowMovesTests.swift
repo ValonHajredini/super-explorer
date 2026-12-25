@@ -84,6 +84,40 @@ struct PathRebaseTests {
             ["/w/a", "/w/proj", "/w/proj/x"].map(PathUtil.url), trashed: [PathUtil.url("/w/proj")])
         #expect(kept == [PathUtil.url("/w/a")])
     }
+
+    /// The lookup table says what a comparison with every move said: `é` typed on a keyboard is the `é` of a disk, the first of two moves of
+    /// one item counts, and the root is never moved or trashed (X28).
+    @Test func theTableKnowsAPathByItsFolders() {
+        let table = PathMoveTable([move("/a/Caf\u{E9}", "/b/Bar"), move("/a/Caf\u{E9}", "/never"), move("/a", "/"), move("/", "/x")])
+        #expect(table.destination(of: "/a/Cafe\u{301}/menu.txt") == "/b/Bar/menu.txt")
+        #expect(table.destination(of: "/a/other/deep") == "/other/deep" && table.destination(of: "/q") == nil && table.destination(of: "/") == nil)
+        #expect(table.touches(folder: "/a") && table.touches(folder: "/a/Caf\u{E9}/in") && table.touches(folder: "/"), "/a was moved out of /")
+        #expect(!table.touches(folder: "/b") && !table.touches(folder: "/q/a"))
+        #expect(PathMoveTable([move("/a", "/a")]).isEmpty)
+        let trash = TrashedPathTable([PathUtil.url("/a/Caf\u{E9}")])
+        #expect(trash.holds("/a/Cafe\u{301}/menu.txt") && !trash.holds("/a") && !trash.holds("/a/Caf"))
+    }
+
+    /// 5,000 selected files are moved in a window with a day's history: every path only looks at its own folders. (Each was compared with
+    /// each move: 1,000 files took ten seconds of the main thread. The budget is a hundred times what it takes now.)
+    @Test(.timeLimit(.minutes(1))) func thousandsOfFilesAreFollowedAtOnce() {
+        let moves = (0..<5_000).map { move("/u/Projects/app/files/item-\($0)", "/u/Archive/item-\($0)") }
+        var state = BrowserState(startPath: PathUtil.url("/u"))
+        let id = state.activePane.id
+        for i in 0..<150 { state.navigate(id, to: PathUtil.url("/u/Projects/folder-\(i)")) }
+        state.navigate(id, to: PathUtil.url("/u/Projects/app/files"))
+        state.setSelection(id, moves.map(\.from))
+        var views = FolderViewMemory()
+        for i in 0..<FolderViewMemory.capacity { views.remember("icon", for: PathUtil.url("/u/Projects/folder-\(i)")) }
+        let took = ContinuousClock().measure {
+            #expect(state.followMoves(moves) == [id])
+            views.followMoves(moves)
+        }
+        #expect(state.activePane.selection == moves.map(\.to))
+        #expect(took < .seconds(8), "took \(took)")
+        let trashed = ContinuousClock().measure { state.followTrashed(moves.map(\.to)) }
+        #expect(state.activePane.selection.isEmpty && trashed < .seconds(4), "took \(trashed)")
+    }
 }
 
 @Suite("Follow moves — panes")
@@ -171,6 +205,71 @@ struct PaneFollowTests {
         s.followMoves([PathMove(from: PathUtil.url("/w/Proj"), to: PathUtil.url("/w/Proj2"))])
         #expect(s.pane(id)?.path == PathUtil.url("/w/Proj2") && s.pane(id)?.search == SearchSpec(text: "main"), "a renamed searched folder keeps its search")
         #expect(s.pane(id)?.selection == [PathUtil.url("/w/Proj2/src/main.swift")])
+    }
+
+    // MARK: what the history remembers (X28)
+
+    func place(_ path: String) -> ScrollState { ScrollState(viewMode: "list", anchor: PathUtil.url(path), offset: -7, y: 900) }
+
+    @Test("a folder that was renamed comes back as it was left: the files that were selected, the place it was scrolled to")
+    func whatTheHistoryRemembersFollows() {
+        var pane = PaneState(path: PathUtil.url("/a/Proj"))
+        pane.selection = [PathUtil.url("/a/Proj/x"), PathUtil.url("/a/Proj/y")]
+        pane.anchor = PathUtil.url("/a/Proj/y")
+        pane.recordScroll(place("/a/Proj/row"))
+        pane.navigate(to: PathUtil.url("/b"))
+        let changed = pane.followMoves(PathMoveTable([PathMove(from: PathUtil.url("/a/Proj"), to: PathUtil.url("/a/New"))]))
+        #expect(changed)
+        pane.goBack()
+        #expect(pane.path == PathUtil.url("/a/New"))
+        #expect(pane.selection == [PathUtil.url("/a/New/x"), PathUtil.url("/a/New/y")] && pane.anchor == PathUtil.url("/a/New/y"))
+        #expect(pane.rememberedScroll == place("/a/New/row"))
+    }
+
+    @Test("the pane is in the folder that gets another name: it knows where it is scrolled")
+    func thePlaceInTheFolderItselfFollows() {
+        var pane = PaneState(path: PathUtil.url("/a/Proj"))
+        pane.selection = [PathUtil.url("/a/Proj/x")]
+        pane.recordScroll(place("/a/Proj/row"))
+        pane.followMoves(PathMoveTable([PathMove(from: PathUtil.url("/a"), to: PathUtil.url("/z"))]))
+        #expect(pane.path == PathUtil.url("/z/Proj") && pane.rememberedScroll == place("/z/Proj/row"))
+    }
+
+    @Test("a file that was selected in a folder the pane left gets another name: it is the selected one on the way back")
+    func aFileInAFolderOfTheHistoryIsRenamed() {
+        var pane = PaneState(path: PathUtil.url("/a"))
+        pane.selection = [PathUtil.url("/a/x"), PathUtil.url("/a/other")]
+        pane.navigate(to: PathUtil.url("/b"))
+        pane.followMoves(PathMoveTable([PathMove(from: PathUtil.url("/a/x"), to: PathUtil.url("/a/renamed"))]))
+        pane.goBack()
+        #expect(pane.selection == [PathUtil.url("/a/renamed"), PathUtil.url("/a/other")])
+    }
+
+    @Test("a dead place leaves the history: what the others remember stays theirs")
+    func theMemoryKeepsStepWithTheHistory() {
+        var pane = PaneState(path: PathUtil.url("/gone"))
+        pane.selection = [PathUtil.url("/gone/x")]
+        pane.navigate(to: PathUtil.url("/a"))
+        pane.selection = [PathUtil.url("/a/one"), PathUtil.url("/a/trashed")]
+        pane.recordScroll(place("/a/row"))
+        pane.navigate(to: PathUtil.url("/b"))
+        pane.followTrashed(TrashedPathTable([PathUtil.url("/gone"), PathUtil.url("/a/trashed")]))
+        #expect(pane.history.map(\.path) == ["/a", "/b"] && pane.historyMemory.count == pane.history.count)
+        pane.goBack()
+        #expect(pane.path == PathUtil.url("/a") && pane.selection == [PathUtil.url("/a/one")], "not what /gone had selected: \(pane.selection)")
+        #expect(pane.rememberedScroll == place("/a/row"))
+        // …and going on from here still works
+        pane.navigate(to: PathUtil.url("/a/one"))
+        #expect(pane.historyMemory.count == pane.history.count)
+    }
+
+    @Test("the pane's own folder is trashed: nothing is known about where it lands")
+    func theLandingFolderRemembersNothing() {
+        var pane = PaneState(path: PathUtil.url("/a"))
+        pane.navigate(to: PathUtil.url("/b/deep/er"))
+        pane.recordScroll(place("/b/deep/er/row"))
+        pane.followTrashed(TrashedPathTable([PathUtil.url("/b/deep")]))
+        #expect(pane.path == PathUtil.url("/b") && pane.rememberedScroll == nil && pane.historyMemory.count == pane.history.count)
     }
 
     @Test func nothingTrashedChangesNothing() {

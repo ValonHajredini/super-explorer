@@ -67,6 +67,8 @@ final class IconViewController: NSViewController, NSCollectionViewDataSource, NS
     private var selectionIsInSight = false
     /// The tiles have just flowed, and the grid looks once more where it stands when the layout is over.
     private var looksAgain = false
+    /// The name that is being edited, once the grid has taken its tile away: a field of its own at the same place in the grid (X28).
+    private var tilelessName: (field: TileNameField, url: URL)?
 
     var focusTarget: NSView { collectionView }
 
@@ -110,6 +112,7 @@ final class IconViewController: NSViewController, NSCollectionViewDataSource, NS
         collectionView.typeSelectEntries = { [weak self] in self?.entries ?? [] }  // X14
         collectionView.onTypeSelect = { [weak self] index in self?.typeSelect(index) }
         collectionView.touchesFile = { [weak self] path, band in self?.band(band, touches: path.item) ?? true }  // MS1
+        collectionView.onNameLosesTile = { [weak self] tile in self?.nameLosesTile(tile) }
         collectionView.dragDrop = GridDragDrop(collectionView: collectionView, context: context) { [weak self] in self?.entries ?? [] }  // D1
 
         scrollView.documentView = collectionView
@@ -204,15 +207,16 @@ final class IconViewController: NSViewController, NSCollectionViewDataSource, NS
 
         var reloaded = false
         let couldSee = selectionIsInSight && pane.path == appliedFolder && selection == lastModelSelection
+        if appliedFolder != pane.path { waitingScroll = nil }  // it was the folder's before
         appliedFolder = pane.path
         if newEntries != entries {
             entries = newEntries
             indexByURL = Dictionary(uniqueKeysWithValues: entries.enumerated().map { ($1.url, $0) })
-            let renaming = isRenamingHere ? InlineRename.suspend() : nil  // a rename in progress survives the reload (F1)
+            let renaming = InlineRename.suspend(in: collectionView)  // a rename in progress survives the reload (F1)
             collectionView.reloadData()
             if let renaming {
                 collectionView.layoutSubtreeIfNeeded()
-                InlineRename.resume(renaming, on: nameField(for: renaming.url))
+                goOnRenaming(renaming)
             }
             reloaded = true
         }
@@ -245,8 +249,13 @@ final class IconViewController: NSViewController, NSCollectionViewDataSource, NS
         lastModelSelection = selection
         firstSelected = first?.item
         if let step = restoration.settle(rowsAreIn: loadState != .loading || !newEntries.isEmpty) {
-            waitingScroll = nil
-            if currentFlow == nil { waitingScroll = step } else { applyScroll(step) }
+            if currentFlow == nil {
+                waitingScroll = step
+                flowSeen = nil  // whatever columns the grid gets: that is when it is scrolled
+            } else {
+                waitingScroll = nil
+                applyScroll(step)
+            }
         }
         tilesMayHaveFlowed()  // the icon size
         lookWhatIsInSight()
@@ -414,6 +423,7 @@ final class IconViewController: NSViewController, NSCollectionViewDataSource, NS
         super.viewDidLayout()
         axisMayHaveMoved()
         tilesMayHaveFlowed()
+        placeTilelessName()
     }
 
     /// `nil` while the insets leave the grid no room at all (the impossible moment itself: nothing to put right yet).
@@ -470,8 +480,12 @@ final class IconViewController: NSViewController, NSCollectionViewDataSource, NS
 
     private func recount(names: Set<String>?) {
         // something happened directly inside these folders: a custom icon may have been set or removed (an `Icon\r` file in it)
-        for name in names ?? [] { BakedIcons.shared.invalidate(path: (watchedFolder ?? context.pane.path).appendingPathComponent(name).path) }
-        if let names { FolderIcons.shared.childrenChanged(in: watchedFolder ?? context.pane.path, names: names) }  // X16: a paper sheet comes or goes
+        if let names {
+            let folder = watchedFolder ?? context.pane.path
+            let prefix = folder.path == "/" ? "/" : folder.path + "/"
+            for name in names { BakedIcons.shared.invalidate(path: prefix + name) }  // (not through a `URL`: that asks the disk about every name)
+            FolderIcons.shared.childrenChanged(in: folder, names: names)  // X16: a paper sheet comes or goes
+        }
         for case let item as IconItem in collectionView.visibleItems() {
             guard let entry = item.entry, entry.isDirectoryOnDisk else { continue }
             guard names == nil || names?.contains(entry.name) == true else { continue }
@@ -591,10 +605,42 @@ final class IconViewController: NSViewController, NSCollectionViewDataSource, NS
 
     // MARK: rename in place (F1's seam)
 
-    /// Is the name being edited one of this grid's? (`InlineRename` has one session for the whole app.)
-    private var isRenamingHere: Bool {
-        guard InlineRename.current != nil, let editor = view.window?.firstResponder as? NSView else { return false }
-        return editor.isDescendant(of: collectionView)
+    /// The grid takes the tile away whose name is being edited: the user has scrolled on to look something up, or the pane got wider and the
+    /// tiles flowed into other columns. The editing goes on, as in the other views: it used to save the half typed name, and the rest of the
+    /// letters and Return went to another file (X28).
+    private func nameLosesTile(_ tile: IconItemView) {
+        guard let renaming = InlineRename.suspend(in: tile) else { return }
+        DispatchQueue.main.async { [weak self] in  // the grid is in the middle of its layout
+            guard let self, view.window != nil else { return InlineRename.leave(renaming) }
+            goOnRenaming(renaming)
+        }
+    }
+
+    /// In the tile that shows the file now, else (it is out of sight) in a field of its own where that tile would be.
+    private func goOnRenaming(_ renaming: InlineRename.Suspended) {
+        tilelessName?.field.removeFromSuperview()
+        tilelessName = nil
+        let url = renaming.url.fileNormalized
+        if let field = nameField(for: url), field.window != nil { return InlineRename.resume(renaming, on: field) }
+        guard indexByURL[url] != nil else { return InlineRename.resume(renaming, on: nil) }  // the file is gone
+        let field = TileNameField(wrappingLabelWithString: "")
+        field.font = IconItemView.nameFont
+        field.alignment = .center
+        field.onEditingEnded = { [weak self, weak field] in
+            field?.removeFromSuperview()
+            if let self, tilelessName?.field === field { tilelessName = nil }
+        }
+        tilelessName = (field, url)
+        collectionView.addSubview(field)
+        placeTilelessName()
+        InlineRename.resume(renaming, on: field)
+    }
+
+    private func placeTilelessName() {
+        guard let (field, url) = tilelessName, let index = indexByURL[url],
+            let cell = flow.layoutAttributesForItem(at: IndexPath(item: index, section: 0))?.frame, cell.height > 0
+        else { return }
+        field.frame = IconItemView.nameFrame(of: entries[index].name, inCell: cell, metrics: metrics)
     }
 
     /// The label that shows `url`'s name, if its tile is on screen.

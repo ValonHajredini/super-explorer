@@ -88,12 +88,17 @@ final class SplitGridView: NSView, NSSplitViewDelegate {
         if structureChanged {
             let grew = newShape.ids.count > shape.ids.count && !shape.ids.isEmpty
             let keyboardWasHere = (window?.firstResponder as? NSView).map { $0.isDescendant(of: self) } ?? true
+            // A terminal beside the files closed by itself (its shell ended) while a file's name was being typed: that goes on (X28). When the
+            // user arranges the panes, the name was kept before they came here (`SplitActions.finishEditing`).
+            let renaming = InlineRename.suspend(in: self)
             shape = newShape
             rebuild()
+            if let renaming { InlineRename.resume(renaming) }
             DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
                 // more panes than the window has room for: it grows once they are laid out
-                if grew { self?.ensureRoom() }
-                if keyboardWasHere { self?.onRearranged?() }
+                if grew { ensureRoom() }
+                if keyboardWasHere, !InlineRename.isEditing(in: self) { onRearranged?() }
             }
         }
         // a terminal that was split needs more room than a list: the dividers and the window's minimum follow

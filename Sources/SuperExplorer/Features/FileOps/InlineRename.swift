@@ -169,6 +169,23 @@ final class InlineRename: NSObject, NSTextFieldDelegate {
         (field.currentEditor() as? NSTextView)?.setSelectedRange(suspended.selection)
     }
 
+    /// `suspend()`, when the name is being edited somewhere in `view`.
+    static func suspend(in view: NSView) -> Suspended? { isEditing(in: view) ? suspend() : nil }
+
+    /// The view with the field was only put into another place (the panes of a tab were arranged anew): the same field goes on.
+    static func resume(_ suspended: Suspended) {
+        let field = suspended.session.field
+        // it still holds its old editor: taking the keyboard back would end that one and save half a name. While the session is parked
+        // nobody hears of its end
+        field.abortEditing()
+        resume(suspended, on: field)
+    }
+
+    static func isEditing(in view: NSView) -> Bool { current?.field.isDescendant(of: view) ?? false }
+
+    /// Is `view` the field with the name, or a part of it?
+    static func isField(_ view: NSView) -> Bool { current.map { view.isDescendant(of: $0.field) } ?? false }
+
     /// The user went on (to the terminal, into the search field) while the view reloaded: the rename is over and keeps what was typed, as a
     /// click elsewhere does, and the keyboard stays where they are.
     static func leave(_ suspended: Suspended) {

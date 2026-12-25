@@ -250,7 +250,7 @@ final class GalleryViewController: NSViewController, NSCollectionViewDataSource,
                 lastPushedSelection = selection
                 anchorURL = first
                 focusURL = first
-                context.model.setSelection(context.paneID, selection)
+                context.model.setSelection(context.paneID, selection, byUser: false)
             }
         }
         // the item on show is gone (deleted, moved away) and nothing else is selected: the one that took its place
@@ -261,7 +261,7 @@ final class GalleryViewController: NSViewController, NSCollectionViewDataSource,
             lastPushedSelection = selection
             anchorURL = next
             focusURL = next
-            context.model.setSelection(context.paneID, selection)
+            context.model.setSelection(context.paneID, selection, byUser: false)
         }
 
         // the items the model selects → the strip
@@ -719,7 +719,7 @@ extension GalleryViewController: RenameableContent {
         // the item was only just created and the listing is still catching up
         guard let index = indexByURL[target] else { return again() }
         guard previewURL == target else {
-            if context.model.pane(context.paneID)?.selection != [target] { context.model.setSelection(context.paneID, [target]) }
+            if context.model.pane(context.paneID)?.selection != [target] { context.model.setSelection(context.paneID, [target], byUser: false) }
             focusURL = target
             return again()
         }

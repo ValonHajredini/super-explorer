@@ -31,8 +31,9 @@ public struct SortSpec: Sendable, Equatable, Codable {
 /// Finder order: `localizedStandardCompare` — numbers compare as numbers ("file2" < "file10"), case and accents are
 /// mostly ignored ("éclair" sorts with the e's), and it follows the user's locale.
 public enum FinderOrder {
-    /// From this many entries on `sorted` first lays them out with cheap keys (`FastOrder`) and only then runs the exact sort.
-    public static let fastThreshold = 2_000
+    /// From this many entries on `sorted` first lays them out with cheap keys (`FastOrder`) and only then runs the exact sort. Measured (X28): it is
+    /// quicker from 16 names on, three to four times at 100, six times at 2,000 — and a folder is sorted again each time something in it changes.
+    public static let fastThreshold = 16
 
     public static func compare(_ a: String, _ b: String) -> ComparisonResult {
         a.localizedStandardCompare(b)
@@ -42,7 +43,7 @@ public enum FinderOrder {
     /// Ties always fall back to the name, then the path, so the order is total and stable between refreshes.
     ///
     /// `localizedStandardCompare` is the order Finder uses and the only judge of it — but it holds a lock inside the system,
-    /// so 100,000 names take ~0.6 s and more threads do not help. A big list is therefore first laid out by `FastOrder` (the same
+    /// so 100,000 names take ~0.6 s and more threads do not help. A list is therefore first laid out by `FastOrder` (the same
     /// rules written for plain ASCII names, ~10× faster) and then handed to the exact sort, which finds it already in order
     /// and only checks (a stable merge sort is linear on sorted input). Whatever the fast pass got wrong — an accent, a
     /// locale's contraction — the exact pass puts right, so the result is always exactly Finder's.

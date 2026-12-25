@@ -124,7 +124,7 @@ final class DiskImageInstaller {
         DiskImage.keepQuarantine(from: image, on: landed)
         installed.append(landed.path)
         services.directories.refresh(folder)
-        ctx.model.navigate(ctx.paneID, to: folder, select: [landed])
+        ctx.model.navigate(ctx.paneID, to: folder, select: [landed], byUser: false)  // it took a while: whoever types an address by now goes on
         return false
     }
 

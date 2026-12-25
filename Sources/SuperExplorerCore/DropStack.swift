@@ -257,11 +257,16 @@ public struct DropStackSummary: Equatable, Sendable {
     public init(paths: [String], facts: [String: DropStackFacts]) {
         count = paths.count
         var parents = Set<String>()
+        var last = ""  // (items collected together lie in one folder; the card works this out each time it is drawn, X28)
         var bytes: Int64 = 0
         var hasSizes = false
         var hasFolders = false
         for path in paths {
-            parents.insert(DropStack.key(PathUtil.normalize((path as NSString).deletingLastPathComponent)))
+            let parent = PathUtil.folder(of: PathUtil.normalize(path))
+            if parent != last {
+                parents.insert(DropStack.key(parent))
+                last = parent
+            }
             guard let known = facts[path] else { continue }
             if known.isDirectoryOnDisk {
                 hasFolders = true

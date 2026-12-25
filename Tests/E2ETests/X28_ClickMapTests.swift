@@ -348,11 +348,14 @@ struct ClickMapTests {
         }
     }
 
-    @Test("the search field or the address bar has the keyboard and the user goes to a folder: the files have it then", arguments: ["cmd+f", "cmd+l"])
+    @Test("the search field or the address bar has the keyboard and the user goes to a folder or a tag: the files have it then", arguments: ["cmd+f", "cmd+l"])
     func goingSomewhereEndsTheField(field: String) async throws {
         let home = try Self.makeHome()
         defer { home.delete() }
-        try await SuperExplorerApp.withApp(startPath: home.path("Projects/app"), home: home.path, env: Self.env) { app in
+        let env = Self.env.merging(["SE_SPOTLIGHT_ROOT": home.path]) { $1 }
+        try await SuperExplorerApp.withApp(startPath: home.path("Projects/app"), home: home.path, env: env) { app in
+            try await app.setWindowHeight(1000)
+            try await app.waitForElement("the tags are on screen") { $0.identifier == "sidebar.tag:Red" }
             try await Self.openTerminal(app, view: "List")
             try await Self.go(app, to: 1)
             let row = try #require(try await app.elements().first { $0.identifier == "sidebar:\(home.path("Documents"))" }).frame
@@ -364,6 +367,7 @@ struct ClickMapTests {
                 ("⌘]", "Documents", { try await $0.key("cmd+]") }),
                 ("⌘[", "Projects/app", { try await $0.key("cmd+[") }),
                 ("Go ▸ Enclosing Folder", "Projects", { try await $0.menu(["Go", "Enclosing Folder"]) }),
+                ("a tag in the sidebar", "Projects", { try await $0.click(identifier: "sidebar.tag:Red") }),
                 ("another view", "Projects", { try await $0.key("cmd+1") }),
             ]
             for (name, folder, go) in steps {

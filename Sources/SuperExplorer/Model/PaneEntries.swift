@@ -191,7 +191,8 @@ final class PaneEntries {
         let prune = asked.covering(owedPrune)
         owedPrune = prune
         let state = Self.loadState(of: listing)
-        let raw = listing.entries
+        // a terminal shows no files: they are not sorted for it, too, each time a program writes one into its folder (X28)
+        let raw = pane.listsFolder ? listing.entries : []
         // `entryFilters` are main-actor closures: they run here, on whatever the hidden-files rule leaves
         let filters = AppRegistry.shared.entryFilters.items.compactMap { $0.filter(pane) }
         var source = raw
@@ -258,6 +259,8 @@ final class PaneEntries {
         // "unchanged" was judged against the rows shown when the work began. If another result went on screen since (two header
         // clicks in a row on a big folder: descending is shown, and ascending comes back "same as before"), it says nothing.
         let sameAsShown = out.unchanged && entriesVersion == shownVersion && entriesPath == path
+        // the folder went away (an agent renames it, or writes it anew): should it be back in a moment, the files are where they were (X28)
+        if case .failed = state, !sameAsShown, !entries.isEmpty { model?.staysWhereItIs(id) }
         if !sameAsShown {
             entries = out.entries
             if let index = out.index { indexStore = (entriesVersion, index) }
@@ -267,9 +270,9 @@ final class PaneEntries {
         guard prune != .none else { return }
         if let current = model?.pane(id), current.selection == selection {
             if let kept = out.prunedSelection {
-                model?.setSelection(id, kept, normalized: true)
+                model?.setSelection(id, kept, normalized: true, byUser: false)
             } else if let reordered = out.reorderedSelection {
-                model?.setSelection(id, reordered, anchor: current.anchor, normalized: true)
+                model?.setSelection(id, reordered, anchor: current.anchor, normalized: true, byUser: false)
             }
             if ticket == requested { owedPrune = .none }  // (a newer request in flight carries the check itself)
         } else if ticket == requested, let pane = lastPane, pane.path == path {

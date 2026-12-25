@@ -13,9 +13,12 @@ extension NSViewController {
 extension WindowContext {
     var splitGrid: SplitGridView? { window?.contentViewController?.splitGrid() }
 
-    /// The user is typing in a text field that is in no pane: the address bar, the search field, the preview's find field.
-    var typesOutsideThePanes: Bool {
-        guard let text = window?.firstResponder as? NSText, text.isEditable else { return false }
+    /// The user is typing in a text field of this window: a file's name, the address bar, the search field, the preview's find field.
+    var isTyping: Bool { (window?.firstResponder as? NSText)?.isEditable == true }
+
+    /// The keyboard is in a text that is in no pane: the search field, the address bar, the preview's title or text.
+    var isInTextOutsideThePanes: Bool {
+        guard let text = window?.firstResponder as? NSText else { return false }
         return splitGrid.map { !text.isDescendant(of: $0) } ?? true
     }
 }

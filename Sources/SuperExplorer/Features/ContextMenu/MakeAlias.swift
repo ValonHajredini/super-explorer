@@ -9,15 +9,12 @@ enum MakeAlias {
         guard !urls.isEmpty else { return }
         let folder = ctx.path
         let services = AppServices.shared
+        let arrivals = Arrivals()
         Task {
             let result = await Task.detached { AliasMaker.makeAliases(of: urls) }.value
             services.journal.record(.newFile, items: result.items)
             FileOpAlerts.shared.showFailures(result.failures, action: .create, on: ctx.window.window)
-            let landed = result.landed.filter { $0.parentFolder == folder.fileNormalized }
-            guard !landed.isEmpty else { return }
-            await ListingWaiter.wait(for: landed, in: folder)
-            guard let pane = ctx.model.pane(ctx.paneID), pane.path == folder.fileNormalized else { return }
-            ctx.model.setSelection(ctx.paneID, landed)
+            await arrivals.select(result.landed, in: folder, pane: ctx.paneID)
         }
     }
 }

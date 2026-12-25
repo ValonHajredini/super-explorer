@@ -205,6 +205,7 @@ final class ListViewController: NSViewController, NSTableViewDataSource, NSTable
         defer { applyingModel = false }
 
         restoration.folderChanged(to: pane.path, remembered: pane.rememberedScroll, viewMode: "list")
+        if appliedPath != pane.path { waitingScroll = nil }  // it was the folder's before
         if newEntries != entries {
             updateRows(to: newEntries, in: pane.path)
             visibleRowsMayHaveChanged()

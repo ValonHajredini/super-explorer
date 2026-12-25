@@ -11,7 +11,7 @@ final class FollowMovesFeature: Feature {
         // the sort and columns remembered per folder (L1): a renamed folder keeps its order
         FollowMoves.shared.register("list-view", onMoves: { ListSettingsStore.shared.followMoves($0) })
         // folder groups (G1): the folders a group holds, and the folder it lives in; a trashed folder leaves its group
-        FollowMoves.shared.register("groups", onMoves: { moves in GroupsStore.shared.followMoves(moves.map { ($0.from.path, $0.to.path) }) })
+        FollowMoves.shared.register("groups", onMoves: { GroupsStore.shared.followMoves($0) })
         FollowMoves.shared.register("groups", onTrashed: { GroupsStore.shared.forget(trashed: $0) })
         // the launcher bar's sets (LB1): a renamed folder keeps its apps
         FollowMoves.shared.register("launcher", onMoves: { LauncherStore.shared.followMoves($0) })

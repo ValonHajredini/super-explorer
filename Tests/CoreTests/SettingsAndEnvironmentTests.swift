@@ -89,6 +89,31 @@ struct SettingsAndEnvironmentTests {
         #expect(PathUtil.normalize("/..") == "/")
     }
 
+    /// A path that looks normal is not taken apart (X28): the look must say yes to exactly those paths that come out as they went in.
+    @Test func aLookSaysWhetherAPathIsNormal() {
+        func takenApart(_ path: String) -> String {
+            var parts: [String] = []
+            for part in path.components(separatedBy: "/") where !part.isEmpty && part != "." {
+                if part == ".." { _ = parts.popLast() } else { parts.append(part) }
+            }
+            return "/" + parts.joined(separator: "/")
+        }
+        let parts = ["", ".", "..", "...", "a", ".a", "a.", "..a", "a..", "Caf\u{E9}", "Cafe\u{301}", "\u{1F4C1} x", " "]
+        for first in parts {
+            for second in parts {
+                for third in parts {
+                    for path in ["/\(first)", "\(first)/\(second)", "/\(first)/\(second)", "/\(first)/\(second)/\(third)", "/\(first)/\(second)/\(third)/"] {
+                        #expect(Array(PathUtil.normalize(path).utf8) == Array(takenApart(path).utf8), "\(path)")
+                    }
+                }
+            }
+        }
+        for (path, parent) in [("/a/b/c.txt", "/a/b"), ("/a", "/"), ("/", "/"), ("/a/b/", "/a"), ("/a/../b/c", "/b"), ("/Caf\u{E9}/x", "/Caf\u{E9}")] {
+            #expect(URL(fileURLWithPath: path, isDirectory: false).parentFolder.path == parent, "\(path)")
+            #expect(URL(fileURLWithPath: path, isDirectory: true).parentFolder == PathUtil.url(parent) || parent == "/", "\(path)")
+        }
+    }
+
     @Test func realPathResolvesSymlinksTheWayFSEventsReportsThem() throws {
         // /tmp is a symlink to /private/tmp; `resolvingSymlinksInPath()` would answer /tmp again
         let dir = "/private/tmp/se-real-\(UUID().uuidString)"

@@ -577,13 +577,20 @@ much memory" (39.5 GB, after some days with thirteen tabs).*
   gets narrower or an agent adds files before it.
 - A file that was renamed in the list stays highlighted, and the arrow keys go on from it (they went to the top of the list).
 - A name that is refused because it is taken comes back with what was typed, also when the user had kept it by a click into the terminal.
+- A name that is being typed is never lost, and never lands on another file. However the user goes on — a click on another file, a folder or a tag in the sidebar, ⌘↑, another
+  view — it is kept (the list and the icon view threw it away, the gallery left its field open over the next folder). When something happens beside it — the terminal closes by itself, the
+  window gets wider, the user scrolls away — the field goes on with every letter (the icon view gave the name to another file).
+- A copy, an archive or a new name that is done only after the user has picked another file leaves that file selected; it used to jump to what had just arrived.
+- A folder that gets another name — in the app, from outside, while the user is in another folder — or is away for a moment shows the same file selected, in sight.
 - Going into a folder and back, opening a tab, and stepping through files with the preview open cost the app less, and leave next to nothing behind.
 - A tab behind another one costs next to nothing: the terminal in it is not painted all the time and its folder is not measured again and again.
   The moment it comes forward it shows what happened meanwhile.
 - An install, a build or a checkout that writes thousands of files below an open project does not make the window stutter.
-- Lane: Core `LauncherFits`, `MeasuredFolders`, `Observing/`, `PanePress`, `GridScroll`, `Terminal/TerminalActivity`; `Features/Launcher`, `Features/SplitView`, `Features/Search`
+- Moving, renaming, trashing or undoing thousands of files does not freeze the app (after a move of 1,000 files it stood still for ten seconds), nor does scrolling through a folder of
+  more than 20,000 files (from there on every step took seconds). In every tab, not only the last eight, a colour given to a file in Finder shows by itself.
+- Lane: Core `LauncherFits`, `MeasuredFolders`, `Observing/`, `PanePress`, `GridScroll`, `TagCache`, `FollowMoves/`, `Terminal/TerminalActivity`; `Features/Launcher`, `Features/SplitView`, `Features/Search`
   (`ToolbarSearchField`), `Features/Volumes`, `Features/StatusBar`, `Features/Preview`, `Features/Terminal` (Core `Terminal/ScreenDrawing`),
-  `Features/FolderSize`, `Shell/ShownWindow`.
+  `Features/FolderSize`, `Features/FileOps` (`Arrivals`, `InlineRename`), `Shell/ShownWindow`.
 
 ---
 

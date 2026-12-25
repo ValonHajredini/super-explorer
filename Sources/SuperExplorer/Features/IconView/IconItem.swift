@@ -23,6 +23,8 @@ final class RoundedFillView: NSView {
 /// back as a single-line, scrolling one — so it turns itself into the label again when the editing ends.
 final class TileNameField: NSTextField {
     var onEditingEnded: (() -> Void)?
+    /// The grid takes the tile away under the editing (X28).
+    var onTaken: (() -> Void)?
 
     func beLabel() {
         cell?.isScrollable = false
@@ -37,6 +39,8 @@ final class TileNameField: NSTextField {
     }
 
     override func textDidEndEditing(_ notification: Notification) {
+        // Nobody pressed Return or clicked elsewhere: the tile was scrolled out of sight, and the grid has hidden it to use it for another file.
+        if isHiddenOrHasHiddenAncestor { onTaken?() }
         super.textDidEndEditing(notification)
         // after `InlineRename` has put back what it saved
         DispatchQueue.main.async { [weak self] in
@@ -112,7 +116,21 @@ final class IconItemView: NSView {
         return shown
     }
 
-    private func showName() { nameLabel.stringValue = Self.displayName(fullName, width: metrics.labelWidth) }
+    /// Not over a name that is being typed (the icon size changed meanwhile): it is shown when the editing ends (X28).
+    private func showName() {
+        guard nameLabel.currentEditor() == nil else { return }
+        nameLabel.stringValue = Self.displayName(fullName, width: metrics.labelWidth)
+    }
+
+    /// Where a tile in `cell` has the name `name`: for a name that is being edited while its tile is out of sight (X28).
+    static func nameFrame(of name: String, inCell cell: NSRect, metrics: IconGridMetrics) -> NSRect {
+        let width = metrics.labelWidth
+        let icon = metrics.iconRect(inCell: NSRect(origin: .zero, size: cell.size))
+        let lines = lineCount(of: displayName(name, width: width), width: width)
+        return NSRect(
+            x: cell.minX + ((cell.width - width) / 2).rounded(), y: cell.minY + icon.maxY + IconGridMetrics.iconToTextGap,
+            width: width, height: CGFloat(min(lines, 2)) * nameLineHeight)
+    }
 
     override var isFlipped: Bool { true }
 
@@ -287,13 +305,22 @@ final class IconItem: NSCollectionViewItem {
     var tile: IconItemView { view as! IconItemView }
 
     override func loadView() {
-        view = IconItemView(frame: NSRect(x: 0, y: 0, width: 96, height: 100))
+        let tile = IconItemView(frame: NSRect(x: 0, y: 0, width: 96, height: 100))
+        tile.nameLabel.onTaken = { [weak self] in self?.letGoOfName() }
+        view = tile
+    }
+
+    /// The tile has left the screen, or is about to show another file. The name that is being edited in it stays with its file (X28).
+    private func letGoOfName() {
+        guard InlineRename.isEditing(in: view) else { return }
+        (collectionView as? IconCollectionView)?.onNameLosesTile?(tile)
     }
 
     override var isSelected: Bool { didSet { refreshSelection() } }
     override var highlightState: NSCollectionViewItem.HighlightState { didSet { refreshSelection() } }
 
     override func prepareForReuse() {
+        letGoOfName()
         super.prepareForReuse()
         stopWork()
         entry = nil

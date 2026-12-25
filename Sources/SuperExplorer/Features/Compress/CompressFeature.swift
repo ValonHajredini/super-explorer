@@ -22,6 +22,7 @@ enum CompressRunner {
         let sources = CompressPlan.sources(ctx.selection.map(\.url))
         guard let first = sources.first else { return }
         let folder = first.parentFolder
+        let arrivals = Arrivals()
         let center = TransferCenter.shared
         // `begin` is synchronous: transfers keep the order of the user's actions
         let transfer = center.begin(kind: .compress, sources: sources, destination: folder, window: ctx.window.window)
@@ -31,15 +32,7 @@ enum CompressRunner {
                 work: { ops, tracker in ops.compress(sources, transfer: tracker) },
                 finished: { result in AppServices.shared.journal.record(.compress, items: result.items) })
             FileOpAlerts.shared.showFailures(result.failures, action: .compress, on: ctx.window.window)
-            await follow(result.landed, ctx: ctx, folder: folder)
+            await arrivals.select(result.landed, in: folder, pane: ctx.paneID)  // Finder selects what it just made
         }
-    }
-
-    /// The archive is selected in the pane that shows its folder (Finder selects what it just made).
-    private static func follow(_ urls: [URL], ctx: CommandContext, folder: URL) async {
-        guard !urls.isEmpty else { return }
-        await ListingWaiter.wait(for: urls, in: folder)
-        guard let pane = ctx.model.pane(ctx.paneID), pane.path == folder else { return }
-        ctx.model.setSelection(ctx.paneID, urls)
     }
 }

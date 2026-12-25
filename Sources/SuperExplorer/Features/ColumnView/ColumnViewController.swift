@@ -23,6 +23,8 @@ final class ColumnViewController: NSViewController, NSBrowserDelegate, Focusable
     /// The pane folder whose listing was asked to look again because a column showed it gone (`leaveVanishedFolder`, once each).
     private var relistAsked: URL?
     private var syncScheduled = false
+    /// A view made anew is filled before it has its size: the browser scrolled the selected rows into a column of no height (X28).
+    private var hasShownItsSelection = false
     /// How often each folder's column was reloaded (the test driver reports it: a change must reload only the column it is in).
     private var reloads: [String: Int] = [:]
     /// What the last drag out of the browser put on the pasteboard (the test driver reports it).
@@ -149,6 +151,17 @@ final class ColumnViewController: NSViewController, NSBrowserDelegate, Focusable
     override func viewDidLayout() {
         super.viewDidLayout()
         placeMessage()
+        guard !hasShownItsSelection, view.window != nil, browser.bounds.height > browser.rowHeight else { return }
+        hasShownItsSelection = true
+        DispatchQueue.main.async { [weak self] in self?.bringSelectionIntoSight() }  // the insets come in a second round of the layout
+    }
+
+    private func bringSelectionIntoSight() {
+        guard browser.isLoaded, browser.lastColumn >= 0 else { return }
+        for column in 0...browser.lastColumn {
+            guard let row = browser.selectedRowIndexes(inColumn: column)?.first, !rowIsOnScreen(row, inColumn: column) else { continue }
+            browser.scrollRowToVisible(row, inColumn: column)
+        }
     }
 
     /// A folder that cannot be listed (no permission, gone) says why in its own column, which is empty and the last one: a
