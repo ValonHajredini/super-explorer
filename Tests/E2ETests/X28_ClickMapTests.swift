@@ -452,6 +452,17 @@ struct ClickMapTests {
                 $0.feature("fileops")["rename"]["path"].string == home.path("Projects/app/untitled folder 3")
             }
             try await app.key("escape")
+            // …and so does who asks for one in the right-click menu, with the keyboard still in the search field
+            guard view == "List" || view == "Icons" else { return }
+            try await app.key("cmd+f")
+            try await app.waitUntil("the search field has the keyboard") { $0.feature("search")["fieldHasKeyboard"].bool == true }
+            let area = try await Self.visibleArea(app, 1)
+            try await app.click(x: area.midX, y: area.maxY - 25, button: .right)
+            #expect(try await app.menu(["Context Menu", "New Folder"]).performed)
+            try await app.waitUntil("the name is being edited, asked for from the right-click menu") {
+                $0.feature("fileops")["rename"]["path"].string == home.path("Projects/app/untitled folder 4")
+            }
+            try await app.key("escape")
         }
     }
 
@@ -600,6 +611,68 @@ struct ClickMapTests {
             Self.report("\(view): files that change", 16, missed)
             changes.cancel()
             #expect(await changes.value > 60, "the folder was busy")
+        }
+    }
+
+    /// What an agent does all day to the folder the user is looking at. The column view's browser took the keyboard for the column it
+    /// reloads whenever a file was selected in it: 12 changes, 12 times the terminal lost it.
+    @Test("the selected file is written, renamed and deleted while the user is in the terminal or the address bar: the keyboard stays there", arguments: ["Icons", "List", "Columns", "Gallery"])
+    func theFilesChangeBehindTheUser(view: String) async throws {
+        let home = try Self.makeHome()
+        defer { home.delete() }
+        func file(_ name: String) -> String { "Projects/app/\(name)" }
+        try await SuperExplorerApp.withApp(startPath: home.path("Projects/app"), home: home.path, env: Self.env) { app in
+            try await Self.openTerminal(app, view: view)
+            if view == "Columns" {
+                // the files in the second column, as after going into a folder (the first one does not take the keyboard)
+                try await Self.go(app, to: 1)
+                try await app.key("cmd+up")
+                try await app.waitUntil("the columns start at Projects") {
+                    let pane = $0.focusedWindow?.activeTab?.panes.first
+                    return pane?.path == home.path("Projects") && pane?.selectedNames == ["app"]
+                }
+            }
+            var next = 1
+            for (place, key) in [("the terminal", "cmd+opt+2"), ("the address bar", "cmd+l")] {
+                for change in ["a new file beside it", "written again", "renamed", "deleted"] {
+                    let name = "file-\(next).txt", what = "\(view), \(place), \(change)"
+                    next += 1
+                    try await Self.go(app, to: 1)
+                    try await app.click(identifier: "entry:\(home.path(file(name)))")
+                    try await app.waitUntil("\(name) is selected") { $0.focusedWindow?.activeTab?.panes.first?.selectedNames == [name] }
+                    try await app.key(key)
+                    try await app.waitUntil("the keyboard is in \(place)") { state in
+                        let split = state.feature("split")
+                        return place == "the terminal" ? split["keyboardPane"].int == 2 && split["active"].int == 2
+                            : split["keyboardPane"].int == 0 && split["firstResponder"].string == "NSTextView"
+                    }
+                    let before = try await Self.split(app)
+                    let shown = change == "deleted" ? "" : "new-\(name)", gone = change == "renamed" || change == "deleted" ? name : ""
+                    switch change {
+                    case "a new file beside it": try home.write(file(shown), "new")
+                    case "written again": try home.write(file(name), "longer than it was before")
+                    case "renamed": try home.rename(file(name), to: file(shown))
+                    default: try home.remove(file(name))
+                    }
+                    if change == "written again" {
+                        try await Task.sleep(for: .milliseconds(700))
+                    } else {
+                        try await app.waitUntil("\(what): the pane shows it") { state in
+                            let names = state.focusedWindow?.activeTab?.panes.first?.visibleNames ?? []
+                            return (shown.isEmpty || names.contains(shown)) && !names.contains(gone)
+                        }
+                        try await Task.sleep(for: .milliseconds(300))
+                    }
+                    let after = try await Self.split(app)
+                    #expect(
+                        after["keyboardMoves"].int == before["keyboardMoves"].int && after["active"].int == before["active"].int,
+                        "\(what): \(Self.describe(before)) → \(Self.describe(after))")
+                    if place == "the address bar" {
+                        #expect(try await app.state(light: true).feature("pathbar")["editing"].bool == true, "\(what): the address bar lost what was typed")
+                        try await app.key("escape")
+                    }
+                }
+            }
         }
     }
 

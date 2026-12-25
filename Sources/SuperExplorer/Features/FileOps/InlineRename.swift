@@ -169,6 +169,16 @@ final class InlineRename: NSObject, NSTextFieldDelegate {
         (field.currentEditor() as? NSTextView)?.setSelectedRange(suspended.selection)
     }
 
+    /// The user went on (to the terminal, into the search field) while the view reloaded: the rename is over and keeps what was typed, as a
+    /// click elsewhere does, and the keyboard stays where they are.
+    static func leave(_ suspended: Suspended) {
+        let session = suspended.session
+        guard session.suspended, !session.finished else { return }
+        session.suspended = false
+        session.field.stringValue = suspended.text
+        session.end(.commit(suspended.text))
+    }
+
     // MARK: ending
 
     func end(_ outcome: Outcome) {

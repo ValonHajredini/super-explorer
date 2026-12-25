@@ -81,6 +81,8 @@ extension ColumnViewController: RenameableContent {
         field.frame = renameFrame(row: place.row, in: table, isFolder: place.entry.isDirectory)
         DispatchQueue.main.async { [weak self, weak field] in
             guard let self else { return }
+            // a key may have taken the user somewhere else in that turn (X28)
+            guard context.mayEditName else { return InlineRename.leave(renaming) }
             // the row may have gone, or the field been taken away, in the meantime
             let place = self.place(of: renaming.url.fileNormalized)
             let alive = place != nil && field?.superview != nil

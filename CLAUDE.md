@@ -1374,6 +1374,12 @@ and the columns start over from the new folder when the pane leaves it (sidebar,
   reloading under the field parks the session (`InlineRename.suspend`), puts the field back on its row and resumes it a turn later, after
   the browser has taken the keyboard for its column (resuming at once commits half a name). Return renames (Finder's); **⌘↓ / ⌘O open**.
   A new folder's name waits until the browser has selected it (`showsThePane`, X28): it takes the keyboard for its column when it does, which ended the editing at once.
+  A rename that is parked asks whether the user is still there before it goes on (`PaneContext.mayEditName`, else `InlineRename.leave`: the name is kept).
+- **`NSBrowser` takes the keyboard for the column it reloads (X28, measured on macOS 27.2: `-[NSBrowser _itemBasedReloadColumn:]` calls `makeFirstResponder` itself), whoever has
+  it.** A selected file that was renamed or deleted from outside — what an agent does all day — took the keyboard from the terminal beside it, or from the address bar, and
+  made the files the active pane. So the window asks first: while the controller changes the browser (`applying`) `ColumnBrowser.mayTakeKeyboard` says no, unless the
+  browser has the keyboard already, or nobody has it and its pane is the active one (`BrowserWindow.makeFirstResponder`, beside the HTML preview's rule: a class has one
+  such override). `X28_ClickMapTests.theFilesChangeBehindTheUser`, in every view.
   The field starts right of the row's icon, its text exactly where the browser draws the name (measured: `rowIconInset`, `ColumnQuickLook.swift`).
 - **Quick Look** (Q1) needs no panel code here — but `NSBrowser` draws its rows itself, so the empty-body `QuickLookSource` conformance would
   find no `entry:` view: `ColumnQuickLook.swift` works the icon's frame out from the item's row in its column (`place(of:)`; a file in the column

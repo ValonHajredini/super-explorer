@@ -46,6 +46,8 @@ final class PreviewWebView: WKWebView {
 extension BrowserWindow {
     override func makeFirstResponder(_ responder: NSResponder?) -> Bool {
         if let page = responder as? PreviewWebView, !page.takesInput { return false }
+        // …and so does a column that is only being reloaded while the user is somewhere else (`ColumnBrowser.mayTakeKeyboard`)
+        if let view = responder as? NSView, ColumnBrowser.around(view)?.mayTakeKeyboard?() == false { return false }
         return super.makeFirstResponder(responder)
     }
 }

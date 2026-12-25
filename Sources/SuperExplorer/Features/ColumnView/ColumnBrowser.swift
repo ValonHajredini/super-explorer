@@ -7,6 +7,15 @@ final class ColumnBrowser: NSBrowser {
     /// Builds the right-click menu for the row (−1 = empty space) of `column`, after making it the selection.
     var menuProvider: ((_ row: Int, _ column: Int) -> NSMenu?)?
 
+    /// May a column of this browser become the first responder now (X28)? `NSBrowser` asks the window to make the column it reloads or
+    /// selects a row in just that, whoever has the keyboard: with a file selected here, a change in its folder took the keyboard from the
+    /// terminal beside it. `BrowserWindow.makeFirstResponder` asks before anybody is made to let go.
+    var mayTakeKeyboard: (() -> Bool)?
+
+    /// The column browser `view` is (a part of), if any.
+    static func around(_ view: NSView) -> ColumnBrowser? {
+        sequence(first: view, next: \.superview).lazy.compactMap { $0 as? ColumnBrowser }.first
+    }
 
     /// Type to select (X14, `GridTypeSelect`): the rows (count and names) of a column, and what to do with the row a typed word
     /// picks in it. The browser's own type-select is replaced: it cannot select the row a word began on, and has no nearest name.

@@ -105,6 +105,12 @@ final class ColumnViewController: NSViewController, NSBrowserDelegate, Focusable
         ColumnViews.add(self)
         FolderIconSurfaces.shared.register(self)  // X16
         dropAdapter = ColumnDragDrop(browser: browser, context: context) { [weak self] url in self?.place(of: url).map { ($0.column, $0.row) } }
+        // while WE change the browser its columns keep the keyboard if they have it, and take it back if a rebuilt column dropped it
+        browser.mayTakeKeyboard = { [weak self] in
+            guard let self, applying, let window = browser.window, let holder = window.firstResponder else { return true }
+            if holder === window { return context.isActivePane }
+            return (holder as? NSView)?.isDescendant(of: browser) ?? false
+        }
         applying = true
         browser.loadColumnZero()
         applying = false
