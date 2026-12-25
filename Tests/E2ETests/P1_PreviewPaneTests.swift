@@ -635,6 +635,12 @@ struct P1_PreviewPaneTests {
         try await SuperExplorerApp.withApp(startPath: fx.path) { app in
             try await app.click(identifier: Self.entry(fx, "notes.txt"))
             try await Self.waitForTitle(app, "notes.txt")
+            // the pane lays itself out for the text it now shows (a tenth of a second): the button is pressed where it comes to rest
+            var places: [CGFloat] = []
+            for _ in 0..<40 where places.count < 3 || Set(places.suffix(3)).count > 1 {
+                try await Task.sleep(for: .milliseconds(100))
+                places.append(try await app.elements().first { $0.label == "Open Full Size" && $0.role == "AXButton" }?.frame.minY ?? 0)
+            }
             // Q1's `quicklook.toggle`, the same as ⌘Y and Space
             try await app.click(label: "Open Full Size", role: "AXButton")
             try await app.waitUntil("Quick Look shows notes.txt") { $0.feature("quicklook")["items"].strings == [fx.path("notes.txt")] }

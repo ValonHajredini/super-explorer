@@ -248,6 +248,7 @@ struct TerminalActivityE2ETests {
             try await T.waitForPrompt(app, "mybenpapi")
             #expect(try await app.state().feature("terminalSetups")["items"].array.isEmpty, "no setup is saved: there is no chip to say anything")
             try await Self.startAgent(app)
+            try await app.waitUntil("the tab has heard that it rests") { Self.tab($0, 0)["activity"].string == "idle" }  // (0.15 s after the terminal)
             try await Self.holds(app, for: 2, "an agent resting at its prompt leaves its tab plain") { state in
                 Self.tab(state, 0)["activity"].string == "idle" && Self.tab(state, 0)["spinner"].bool == false && Self.tab(state, 0)["tint"].string == ""
             }
