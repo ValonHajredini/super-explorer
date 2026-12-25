@@ -503,6 +503,9 @@ failures as `NSAlert` sheets (`FileOpAlerts`: "You can’t paste “Alpha” her
     `PaneAreaViewController` ends the editing there — in ONE place: left to the reload that follows, the list and the icon view threw the name away and the gallery's field stayed open over
     the next folder. A press beside the field ends it before the press is handled (`PaneActivation`; a control — a scroll bar, a chip — does not), so it also ends in the parts that
     take no keyboard (the gallery's big picture) and before a right-click builds its menu.
+  - *…in the very turn in which a view has parked the name* (the tile was scrolled away, a column reloads): there is no editor to end, so `SplitActions.finishEditing` asks
+    `InlineRename.leaveParked` first; who goes on with a parked name asks `isWaiting`. Nothing is written to the field of a parked session: it may show another file by then.
+  - *The pane goes by itself* (a `cd` in the terminal beside it): `BrowserModel.onTakenElsewhere` keeps the name that is being typed in THAT pane.
   - *Something else happens:* the view parks the session and goes on. `InlineRename.suspend(in:)` / `resume(_:)` for a view that is only moved (the split is arranged anew because the shell
     beside it ended — AppKit calls `viewDidAppear` again for it), `suspend()` / `resume(_:on:)` for a reload. Two traps: a field that still holds its old editor must `abortEditing()`
     while the session is parked, or taking the keyboard back ends the old editing and saves half a name; and a parked session is `leave`d (kept), never resumed, when the user has gone elsewhere.

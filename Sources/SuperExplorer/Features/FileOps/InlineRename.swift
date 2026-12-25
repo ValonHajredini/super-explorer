@@ -24,6 +24,9 @@ final class InlineRename: NSObject, NSTextFieldDelegate {
     private var finished = false
     /// Between `suspend()` and `resume(on:)`: the table is reloading its cells, the editor is not there for a moment.
     private var suspended = false
+    /// What was typed when the session was parked.
+    private var parkedText = ""
+    private weak var window: NSWindow?
     private var saved: Saved
 
     private struct Saved {
@@ -76,6 +79,11 @@ final class InlineRename: NSObject, NSTextFieldDelegate {
     static func begin(
         field: NSTextField, url: URL, isFolder: Bool, text: String? = nil, restoreFocus: NSView?, onEnd: @escaping (Outcome) -> Void
     ) -> InlineRename? {
+        if let parked = current, parked.suspended {
+            // Return in the very turn in which the view has parked the name: the user is done with it
+            parked.end(.commit(parked.parkedText))
+            if parked.url == url { return nil }
+        }
         current?.end(.cancel)
         guard let window = field.window else { return nil }
         let session = InlineRename(field: field, url: url, isFolder: isFolder, text: text, restoreFocus: restoreFocus, onEnd: onEnd)
@@ -92,6 +100,7 @@ final class InlineRename: NSObject, NSTextFieldDelegate {
         self.original = url.lastPathComponent
         self.restoreFocus = restoreFocus
         self.onEnd = onEnd
+        window = field.window
         saved = Saved(of: field)
         super.init()
         configure(field, text: text ?? original)
@@ -138,6 +147,8 @@ final class InlineRename: NSObject, NSTextFieldDelegate {
         fileprivate let text: String
         fileprivate let selection: NSRange
         var url: URL { session.url }
+        /// Still waiting for its field? Not when the user has gone elsewhere meanwhile (`leaveParked`).
+        var isWaiting: Bool { session.suspended && !session.finished }
     }
 
     /// Call right before the view that shows the field reloads its cells; `nil` when nothing is being edited.
@@ -147,6 +158,7 @@ final class InlineRename: NSObject, NSTextFieldDelegate {
         let suspended = Suspended(
             session: session, text: editor?.string ?? session.field.stringValue, selection: editor?.selectedRange() ?? NSRange(location: 0, length: 0))
         session.suspended = true
+        session.parkedText = suspended.text
         session.saved.restore(on: session.field)  // the old cell goes back to the reuse queue as the label it was
         return suspended
     }
@@ -154,13 +166,14 @@ final class InlineRename: NSObject, NSTextFieldDelegate {
     /// Call after the reload with the field that now shows the same entry (`nil` when the entry is gone: the rename is cancelled).
     static func resume(_ suspended: Suspended, on field: NSTextField?) {
         let session = suspended.session
-        guard session.suspended, !session.finished else { return }
-        session.suspended = false
+        guard suspended.isWaiting else { return }
         guard let field, field.window != nil else {
             session.end(.cancel)
             return
         }
+        session.suspended = false
         session.field = field
+        session.window = field.window
         session.saved = Saved(of: field)
         session.configure(field, text: suspended.text)
         // the cell was not rebuilt (rows were inserted around it): its editor is still the first responder, and asking again would
@@ -184,16 +197,22 @@ final class InlineRename: NSObject, NSTextFieldDelegate {
     static func isEditing(in view: NSView) -> Bool { current?.field.isDescendant(of: view) ?? false }
 
     /// Is `view` the field with the name, or a part of it?
-    static func isField(_ view: NSView) -> Bool { current.map { view.isDescendant(of: $0.field) } ?? false }
+    static func isField(_ view: NSView) -> Bool { current.map { !$0.suspended && view.isDescendant(of: $0.field) } ?? false }
 
     /// The user went on (to the terminal, into the search field) while the view reloaded: the rename is over and keeps what was typed, as a
     /// click elsewhere does, and the keyboard stays where they are.
     static func leave(_ suspended: Suspended) {
-        let session = suspended.session
-        guard session.suspended, !session.finished else { return }
-        session.suspended = false
-        session.field.stringValue = suspended.text
-        session.end(.commit(suspended.text))
+        guard suspended.isWaiting else { return }
+        suspended.session.end(.commit(suspended.text))
+    }
+
+    /// The user goes elsewhere in `window` in the very turn in which a view has parked the name (a tile was scrolled away, a column reloads):
+    /// nobody has the keyboard then, so there is no editing to end — and later the file is not shown any more. The name is kept, like one that
+    /// is still being typed. `false` when nothing is parked there.
+    static func leaveParked(in window: NSWindow) -> Bool {
+        guard let session = current, session.suspended, session.window === window else { return false }
+        session.end(.commit(session.parkedText))
+        return true
     }
 
     // MARK: ending
@@ -202,12 +221,13 @@ final class InlineRename: NSObject, NSTextFieldDelegate {
         guard !finished else { return }
         finished = true
         if Self.current === self { Self.current = nil }
-        let typed = (field.currentEditor() as? NSTextView)?.string ?? field.stringValue
+        let typed = suspended ? parkedText : (field.currentEditor() as? NSTextView)?.string ?? field.stringValue
         field.delegate = nil
         if let window = field.window, window.firstResponder === field.currentEditor() || window.firstResponder === field {
             window.makeFirstResponder(restoreFocus)
         }
-        saved.restore(on: field)
+        // (a parked one was given back already, and may show another file's name by now)
+        if !suspended { saved.restore(on: field) }
         switch outcome {
         case .commit: onEnd(.commit(typed))
         case .cancel: onEnd(.cancel)
