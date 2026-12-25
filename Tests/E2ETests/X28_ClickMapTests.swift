@@ -87,6 +87,12 @@ struct ClickMapTests {
         return out
     }
 
+    /// The presses did it themselves, not the look at who has the keyboard a moment later (`SplitGridView.keyboardMayBeLost`).
+    static func withoutRescues(_ app: SuperExplorerApp, line: Int = #line) async throws {
+        let rescues = try await split(app)["keyboardRescues"].int ?? -1
+        #expect(rescues == 0, "line \(line): \(rescues) times nobody had the keyboard")
+    }
+
     static func report(_ title: String, _ points: Int, _ missed: [String]) {
         print("CLICKMAP \(title): \(points) points, \(missed.count) missed")
         for line in missed { print("CLICKMAP   \(line)") }
@@ -142,6 +148,7 @@ struct ClickMapTests {
                         }
                     })
             }
+            try await Self.withoutRescues(app)
         }
     }
 
@@ -301,6 +308,51 @@ struct ClickMapTests {
     }
 
     /// A name that is being typed is kept when the user goes on somewhere else, by a key as by a press.
+    @Test("the search field or the address bar has the keyboard and the user goes to a folder: the files have it then", arguments: ["cmd+f", "cmd+l"])
+    func goingSomewhereEndsTheField(field: String) async throws {
+        let home = try Self.makeHome()
+        defer { home.delete() }
+        try await SuperExplorerApp.withApp(startPath: home.path("Projects/app"), home: home.path, env: Self.env) { app in
+            try await Self.openTerminal(app, view: "List")
+            try await Self.go(app, to: 1)
+            let row = try #require(try await app.elements().first { $0.identifier == "sidebar:\(home.path("Documents"))" }).frame
+            let back = try #require(try await app.elements().first { $0.identifier == "toolbar.go.back" }).frame
+            // Documents and back again, by a row of the sidebar, the button, the keys; every step starts in the field
+            let steps: [(String, String, (SuperExplorerApp) async throws -> Void)] = [
+                ("a folder in the sidebar", "Documents", { try await $0.click(x: row.minX + 40, y: row.midY) }),
+                ("the Back button", "Projects/app", { try await $0.click(x: back.midX, y: back.midY) }),
+                ("⌘]", "Documents", { try await $0.key("cmd+]") }),
+                ("⌘[", "Projects/app", { try await $0.key("cmd+[") }),
+                ("Go ▸ Enclosing Folder", "Projects", { try await $0.menu(["Go", "Enclosing Folder"]) }),
+            ]
+            for (name, folder, go) in steps {
+                try await app.key(field)
+                try await app.waitUntil("\(field) has the keyboard") {
+                    $0.feature("split")["keyboardPane"].int == 0 && $0.feature("split")["firstResponder"].string == "NSTextView"
+                }
+                try await go(app)
+                try await app.waitUntil("\(name): the folder") { $0.focusedWindow?.activeTab?.panes.first?.path == home.path(folder) }
+                let (yes, split) = try await Self.holds(app, pane: 1)
+                #expect(yes, "\(field), then \(name): \(Self.describe(split))")
+                // …for good, and the address bar shows its crumbs again
+                try await Task.sleep(for: .milliseconds(400))
+                let state = try await app.state(light: true), later = state.feature("split")
+                #expect(later["active"].int == 1 && later["keyboardPane"].int == 1, "\(field), then \(name), later: \(Self.describe(later))")
+                #expect(state.feature("pathbar")["editing"].bool != true, "\(field), then \(name): the address bar is still a field")
+            }
+            // the folder changing under the pane is not the user's going anywhere: the terminal's `cd` leaves the field alone
+            try await Self.go(app, to: 2)
+            try await app.type("sleep 1; cd ~/Documents")
+            try await app.key("return")
+            try await Self.go(app, to: 1)
+            try await app.key(field)
+            try await app.waitUntil("the files followed the terminal") { $0.focusedWindow?.activeTab?.panes.first?.path == home.path("Documents") }
+            try await Task.sleep(for: .milliseconds(400))
+            let split = try await Self.split(app)
+            #expect(split["keyboardPane"].int == 0 && split["firstResponder"].string == "NSTextView", "\(field) lost the keyboard to a cd: \(Self.describe(split))")
+        }
+    }
+
     @Test("a name that is being typed: ⌥⌘2 and ⌥⌘→ go to the terminal and keep it")
     func keysEndARename() async throws {
         let home = try Self.makeHome()
@@ -324,6 +376,113 @@ struct ClickMapTests {
                 #expect(!FileManager.default.fileExists(atPath: home.path("Projects/app/\(old)")))
                 let later = try await Self.split(app)
                 #expect(later["active"].int == 2 && later["keyboardPane"].int == 2, "…and stays there: \(Self.describe(later))")
+            }
+        }
+    }
+
+    @Test("a name that ends with Tab or ⇧Tab is kept and the files have the keyboard again, in every view", arguments: ["Icons", "List", "Columns", "Gallery"])
+    func tabEndsARename(view: String) async throws {
+        let home = try Self.makeHome()
+        defer { home.delete() }
+        try await SuperExplorerApp.withApp(startPath: home.path("Projects/app"), home: home.path, env: Self.env) { app in
+            if view != "List" {
+                try await app.chooseView(view)
+                try await app.waitUntil("the files are there in \(view)") { !$0.feature("split").isNull && $0.pane.viewMode != "list" }
+                try await Task.sleep(for: .milliseconds(500))  // the new view is laid out: a click finds its file
+            }
+            // alone in the tab, then beside a terminal
+            for (layout, names) in [("alone", ["file-3.txt", "file-4.txt"]), ("beside a terminal", ["file-5.txt", "file-6.txt"])] {
+                if layout != "alone" {
+                    try await Self.openTerminal(app, view: "List")  // (the view is chosen already)
+                    try await Self.go(app, to: 1)
+                }
+                for (key, old) in zip(["tab", "shift+tab"], names) {
+                    // (it stays beside its neighbours, so the gallery's strip keeps them in sight)
+                    let new = old.replacingOccurrences(of: ".txt", with: "x.txt"), where_ = "\(view), \(layout), \(key)"
+                    try await app.click(identifier: "entry:\(home.path("Projects/app/\(old)"))")
+                    try await app.waitUntil("\(old) is selected") { $0.focusedWindow?.activeTab?.panes.first?.selectedNames == [old] }
+                    try await app.key("return")
+                    try await app.waitUntil("the name is being edited") { $0.feature("fileops")["rename"]["path"].string == home.path("Projects/app/\(old)") }
+                    try await app.key("cmd+a")
+                    try await app.type(new)
+                    try await app.key(key)
+                    let now = try await Self.split(app)
+                    #expect(now["active"].int == 1 && now["keyboardPane"].int == 1, "\(where_): \(Self.describe(now))")
+                    try await app.waitUntil("\(where_): the new name is there and selected") { state in
+                        state.feature("fileops")["rename"].isNull && state.focusedWindow?.activeTab?.panes.first?.selectedNames == [new]
+                    }
+                    let later = try await Self.split(app)
+                    #expect(later["active"].int == 1 && later["keyboardPane"].int == 1, "\(where_), renamed: \(Self.describe(later))")
+                    #expect(later["keyboardRescues"].int == 0, "\(where_): nobody had the keyboard for a moment")
+                }
+            }
+        }
+    }
+
+    @Test("a new folder, and on to the terminal or the search field at once: its name does not open and take the keyboard back", arguments: ["Icons", "List", "Columns", "Gallery"])
+    func aNewFolderThatWasLeft(view: String) async throws {
+        let home = try Self.makeHome()
+        defer { home.delete() }
+        try await SuperExplorerApp.withApp(startPath: home.path("Projects/app"), home: home.path, env: Self.env) { app in
+            try await Self.openTerminal(app, view: view)
+            for (round, leave) in ["cmd+opt+2", "cmd+f"].enumerated() {
+                try await Self.go(app, to: 1)
+                try await app.key("shift+cmd+n")
+                try await app.key(leave)
+                let folder = round == 0 ? "untitled folder" : "untitled folder 2"
+                try await app.waitUntil("the folder is listed and selected") { state in
+                    state.focusedWindow?.activeTab?.panes.first?.selectedNames == [folder]
+                }
+                for _ in 0..<10 {
+                    try await Task.sleep(for: .milliseconds(100))
+                    let state = try await app.state(light: true), now = state.feature("split")
+                    #expect(state.feature("fileops")["rename"].isNull, "\(view), after \(leave) the name opened: \(Self.describe(now))")
+                    let there = round == 0 ? now["active"].int == 2 && now["keyboardPane"].int == 2 : state.feature("search")["fieldHasKeyboard"].bool == true
+                    guard there else {
+                        Issue.record("\(view), after \(leave) the keyboard went back: \(Self.describe(now))")
+                        break
+                    }
+                }
+                try await app.key("escape")
+            }
+            // …but who stays gets the name to edit
+            try await Self.go(app, to: 1)
+            try await app.key("shift+cmd+n")
+            try await app.waitUntil("the new folder's name is being edited") {
+                $0.feature("fileops")["rename"]["path"].string == home.path("Projects/app/untitled folder 3")
+            }
+            try await app.key("escape")
+        }
+    }
+
+    @Test("nobody has the keyboard any more: the active part takes it, the files or the terminal")
+    func nobodyHasTheKeyboard() async throws {
+        let home = try Self.makeHome()
+        defer { home.delete() }
+        try await SuperExplorerApp.withApp(startPath: home.path("Projects/app"), home: home.path, env: Self.env) { app in
+            // one pane alone
+            try await app.command("split.e2e-keyboard-to-nobody")
+            #expect(try await Self.holds(app, pane: 1).yes, "the files, alone")
+            try await Self.openTerminal(app, view: "List")
+            for view in ["List", "Icons", "Columns", "Gallery"] {
+                try await Self.go(app, to: 1)
+                if view != "List" { try await app.chooseView(view) }
+                for pane in [1, 2] {
+                    try await Self.go(app, to: pane)
+                    let before = try await Self.split(app)["keyboardRescues"].int ?? 0
+                    try await app.command("split.e2e-keyboard-to-nobody")
+                    let (yes, split) = try await Self.holds(app, pane: pane)
+                    #expect(yes, "\(view), \(pane == 1 ? "files" : "terminal"): \(Self.describe(split))")
+                    #expect(split["keyboardRescues"].int == before + 1)
+                }
+            }
+            // …but a field that is opened right then keeps it
+            try await app.command("split.e2e-keyboard-to-nobody")
+            try await app.key("cmd+f")
+            for _ in 0..<10 {
+                try await Task.sleep(for: .milliseconds(50))
+                let state = try await app.state(light: true)
+                #expect(state.feature("search")["fieldHasKeyboard"].bool == true, "\(Self.describe(state.feature("split")))")
             }
         }
     }
@@ -541,6 +700,44 @@ struct ClickMapTests {
             try await app.waitUntil("the new name is kept") { state in
                 state.feature("fileops")["rename"].isNull && FileManager.default.fileExists(atPath: home.path("Projects/app/other.txt"))
             }
+        }
+    }
+
+    @Test("a click on the name of the selected file, then on to the terminal with a key: the name does not open and take the keyboard back")
+    func aSlowClickThatWasLeft() async throws {
+        let home = try Self.makeHome()
+        defer { home.delete() }
+        try await SuperExplorerApp.withApp(startPath: home.path("Projects/app"), home: home.path, env: Self.env) { app in
+            try await Self.openTerminal(app, view: "List")
+            let file = home.path("Projects/app/file-3.txt")
+            func clickTheName() async throws {
+                let name = try #require(try await app.elements().subtree(of: "entry:\(file)").first { $0.role == "AXStaticText" && $0.text == "file-3.txt" })
+                try await app.click(x: name.frame.minX + 10, y: name.frame.midY)
+            }
+            try await Self.go(app, to: 1)
+            try await clickTheName()
+            try await app.waitUntil("the file is selected") { $0.pane.selectedNames == ["file-3.txt"] }
+            for leave in ["cmd+opt+2", "ctrl+`", "tab"] {
+                try await Self.go(app, to: 1)
+                try await clickTheName()  // the name of the one selected file, with the keyboard in the files: the slow click
+                try await app.key(leave)
+                let (yes, split) = try await Self.holds(app, pane: 2)
+                #expect(yes, "\(leave) goes to the terminal: \(Self.describe(split))")
+                for _ in 0..<15 {
+                    try await Task.sleep(for: .milliseconds(100))
+                    let state = try await app.state(light: true), now = state.feature("split")
+                    #expect(state.feature("fileops")["rename"].isNull, "after \(leave) the name opened: \(Self.describe(now))")
+                    guard now["active"].int == 2, now["keyboardPane"].int == 2 else {
+                        Issue.record("after \(leave) the keyboard went back: \(Self.describe(now))")
+                        break
+                    }
+                }
+            }
+            // …but who stays gets the name to edit
+            try await Self.go(app, to: 1)
+            try await clickTheName()
+            try await app.waitUntil("the name is being edited") { $0.feature("fileops")["rename"]["path"].string == file }
+            try await app.key("escape")
         }
     }
 

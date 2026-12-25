@@ -478,12 +478,16 @@ failures as `NSAlert` sheets (`FileOpAlerts`: "You can’t paste “Alpha” her
 - **Rename in place — the seam `PaneViewController.beginRename(_ url:)`**: it hands the request to the pane's view if it conforms to `RenameableContent`
   (`Features/FileOps/RenameSeam.swift`; `ListViewController` does, the icon / column views add the same). A view only gives `InlineRename.begin(field:entry:restoreFocus:context:)`
   the text field that shows the name; the rest is shared: the field turns into an editable one with the name WITHOUT its extension selected (`FileNaming.baseNameLength`),
-  Return commits, Esc cancels, a click elsewhere commits, then `FileOpsRunner.finishRename` applies Finder's rules — an empty name puts the old one back, `/` or `:` are
+  Return commits, Esc cancels, Tab / ⇧Tab and a click elsewhere commit, then `FileOpsRunner.finishRename` applies Finder's rules — an empty name puts the old one back, `/` or `:` are
   refused with a sheet and the field comes back with what was typed, a changed / dropped extension asks "Are you sure you want to change the extension…?" ("Keep .pdf" is the default button, as in Finder, "Use .txt" the other),
   a name that begins with a dot asks first when hidden files are not shown (the item would vanish; Finder refuses such a name, we ask: "Use Dot" / "Cancel"), a
   taken name says so. Triggers: Return / Enter and File ▸ Rename (`file.rename`), the slow click (`SlowClickRename`: one local event monitor; a view gives the name's
   hit-test through `EntryNameHitTesting`, the decision is `RenameArming` in Core: also, the files must have had the keyboard in the key window BEFORE the click — one that comes back from the terminal or from another window only means "here", X28), ⇧⌘N / ⌥⌘N (the new item is selected, then renamed). `WindowContext.beginRename(url, in:)`
   starts one from anywhere.
+  **A name that opens later than it was asked for asks again whether the user is still there (X28)**: the slow click opens it after the double-click interval, a new item's
+  once it is listed (up to 2 s). By then a key may have taken the user to the terminal, the other pane or the search field, and the name would take the keyboard back from
+  there: `SlowClickRename.filesHaveTheKeyboard` and `PaneContext.mayEditName` say no. (A local event monitor does not hear of a key that `KeyRouter` took — Tab, Space,
+  Return, ⌃Tab: `sendEvent` returns before AppKit asks the monitors. Never cancel something "at the next key" with a monitor alone.)
 - **Trash**: `FileManager.trashItem(at:resultingItemURL:)` (the resulting URL goes in the journal), never the home folder, a volume or the startup disk; Finder's
   "move to trash" sound as an `AudioServices` system sound, which macOS itself silences when System Settings turns interface sounds off (`TrashSound` reads no preference). Under e2e `SE_TRASH_DIR` replaces the real Trash (`Trasher.folder`).
 - **Driver seams** (`features.fileops`, `features.clipboard` in `state`): `journal`, `alerts` (everything said), `alert` (the sheet that is up: title, detail, buttons — the
@@ -1369,6 +1373,7 @@ and the columns start over from the new folder when the pane leaves it (sidebar,
   its column's table and hands it to `InlineRename` (the browser draws names itself, so there is no cell field to turn editable). A column
   reloading under the field parks the session (`InlineRename.suspend`), puts the field back on its row and resumes it a turn later, after
   the browser has taken the keyboard for its column (resuming at once commits half a name). Return renames (Finder's); **⌘↓ / ⌘O open**.
+  A new folder's name waits until the browser has selected it (`showsThePane`, X28): it takes the keyboard for its column when it does, which ended the editing at once.
   The field starts right of the row's icon, its text exactly where the browser draws the name (measured: `rowIconInset`, `ColumnQuickLook.swift`).
 - **Quick Look** (Q1) needs no panel code here — but `NSBrowser` draws its rows itself, so the empty-body `QuickLookSource` conformance would
   find no `entry:` view: `ColumnQuickLook.swift` works the icon's frame out from the item's row in its column (`place(of:)`; a file in the column
@@ -1967,6 +1972,12 @@ a caller says another), a view takes its own `PaneContext`.
   (`PaneContext.isActivePane`; list, icon, column and gallery views do) — a new view kind must do the same, or a pane that appears steals
   the keyboard, and with (1) the active pane. (3) A layout change or closing a pane first ends a text field being edited in the grid
   (`SplitActions.finishEditing`: the rename field commits, as a click elsewhere would) — the rebuild would drop the typed name.
+  (4) **Nobody never has it for long (X28)**: when the view with the keyboard leaves the window, or a field ends and AppKit finds no next one, the window itself is the
+  first responder and every key goes nowhere. The grid sees that too, looks again after 0.1 s and gives it to the active pane (`SplitGridView.keyboardMayBeLost` →
+  `onKeyboardLost`; `features.split.keyboardRescues` counts them, the e2e command `split.e2e-keyboard-to-nobody` makes one). It is the net, not the way: who ends a
+  field still says who is next. (5) **Who goes somewhere is in the files (X28)**: Back, Forward, Up, a row of the sidebar, a crumb or the Go menu while the search field
+  or the address bar has the keyboard gives it to the files (`BrowserModel.journeys`, read by `PaneAreaViewController`). A folder that changed under the pane is not a
+  journey: `replace: true` (vanished, ejected), `followMoves`, and `byUser: false` (the terminal's `cd` beside it) take nothing from who is typing.
 - **Keys — none is Finder's, none collides with another command here** (verified against the registry): **⌃⌘1 / 2 / 3 / 4** Single / Split
   Right / Split Down / Four Panes (⌘1–4 are the views, ⌥1–9 the launcher; ⌃ + ⌘ is the pair Finder leaves alone), **Tab / ⇧Tab** next /
   previous pane (the dual-pane file managers' key — ForkLift, Commander One, Total Commander; a hidden shortcut, **never a menu key

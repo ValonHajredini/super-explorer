@@ -355,7 +355,9 @@ struct SplitViewTests {
                 $0.feature("split")["keyboardPane"].int == 2 && $0.feature("split")["active"].int == 2
             }
             #expect(try await app.command("split.e2e-full-keyboard-access"))
-            #expect(try await app.key("tab") == "router")
+            let before = try await Self.split(app)
+            let route = try await app.key("tab")
+            #expect(route == "router", "\(route) took the key: \(ClickMapTests.describe(before)), Full Keyboard Access \(before["fullKeyboardAccess"])")
             try await Self.waitForActive(app, 1)
         }
     }

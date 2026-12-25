@@ -562,8 +562,11 @@ much memory" (39.5 GB, after some days with thirteen tabs).*
 - One click anywhere in the files or in the terminal — a row, empty space, the strip on top, the launcher bar, the rim of a shell — makes that
   part the active one and gives it the keyboard, whatever had it before: the other part, the search field, the address bar, the preview.
 - It stays there: after ⌘F the search field does not take the keyboard back from the files or the terminal. ⌥⌘1–4 and ⌥⌘← / → work from the
-  search field and the address bar, too.
-- A click that only comes back to the files (from the terminal, from another window) never starts renaming the item under it.
+  search field and the address bar, too, and whoever goes to a folder from there (Back, a row of the sidebar) can use the arrow keys at once.
+- A click that only comes back to the files (from the terminal, from another window) never starts renaming the item under it. Whoever clicks the
+  name of the selected file, or makes a new folder, and goes on to the terminal or the search field at once stays there: the name does not open behind them.
+- After Tab in a name that is being edited the name is kept and the arrow keys move through the files again (they were dead until a click).
+  A new folder's name opens for editing in the column view as well.
 - With nothing selected in the icon view, an arrow key selects the first item (↑ / ←: the last).
 - Going into a folder and back, opening a tab, and stepping through files with the preview open cost the app less, and leave next to nothing behind.
 - A tab behind another one costs next to nothing: the terminal in it is not painted all the time and its folder is not measured again and again.

@@ -195,12 +195,17 @@ final class InlineRename: NSObject, NSTextFieldDelegate {
         case #selector(NSResponder.cancelOperation(_:)):
             end(.cancel)
             return true
+        case #selector(NSResponder.insertTab(_:)), #selector(NSResponder.insertBacktab(_:)):
+            // the name is kept and the files have the keyboard again, as after Return. AppKit would look for the next view that takes keys
+            // and mostly finds none: nobody had the keyboard then, and the arrows moved nothing until a click (X28)
+            end(.commit(textView.string))
+            return true
         default:
             return false
         }
     }
 
-    /// A click elsewhere (or Tab) ends editing too: Finder keeps what was typed.
+    /// A click elsewhere ends editing too: Finder keeps what was typed.
     func controlTextDidEndEditing(_ notification: Notification) {
         guard !suspended else { return }
         end(.commit((notification.object as? NSTextField)?.stringValue ?? field.stringValue))
@@ -220,6 +225,7 @@ extension InlineRename {
     /// What a view calls to rename `entry`: `field` shows its name. The result goes through Finder's rules (`FileOpsRunner.finishRename`).
     static func begin(field: NSTextField, entry: FileEntry, restoreFocus: NSView?, context: PaneContext) {
         let draft = InlineRenameDraft.text.removeValue(forKey: entry.url.fileNormalized)
+        guard context.mayEditName else { return }  // the view waited for the item to be listed, and the user went on meanwhile
         let ctx = context.window.commandContext(paneID: context.paneID)
         begin(field: field, url: entry.url, isFolder: entry.isDirectory, text: draft, restoreFocus: restoreFocus) { outcome in
             FileOpsRunner.finishRename(outcome, url: entry.url, isFolder: entry.isDirectory, ctx: ctx)

@@ -70,7 +70,7 @@ final class LauncherFeature: Feature {
             // …and the active pane's bar makes its buttons a thousand times: what that leaves behind would grow for as long as the app runs
             app.commands.add(
                 Command(id: "launcher.e2e-rebuild", order: 911, title: "E2E Rebuild the Launcher Bar 1000 Times") { ctx in
-                    func bar(in view: NSView) -> LauncherBarView? {
+                    @MainActor func bar(in view: NSView) -> LauncherBarView? {
                         if let bar = view as? LauncherBarView { return bar }
                         return view.subviews.lazy.compactMap(bar(in:)).first
                     }

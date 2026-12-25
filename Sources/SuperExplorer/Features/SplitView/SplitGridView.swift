@@ -21,9 +21,15 @@ final class SplitGridView: NSView, NSSplitViewDelegate {
     /// The keyboard went into another pane without a click or a pane key (Full Keyboard Access' Tab, a feature that focuses a view):
     /// that pane is the one the user is in now.
     var onKeyboardMoved: ((PaneID) -> Void)?
+    /// Nobody has the keyboard any more (the view that had it left the window, or a field ended and AppKit found no next one), and nobody
+    /// took it since: the active pane gets it, or the keys would do nothing until a click (X28).
+    var onKeyboardLost: (() -> Void)?
     private var focusObservation: NSKeyValueObservation?
     /// How often the window's keyboard went from one view to another (the test driver: it must not while nobody touches the app).
     private(set) var keyboardMoves = 0
+    /// How often nobody had it and the active pane got it back.
+    private(set) var keyboardRescues = 0
+    private var looksForKeyboard = false
 
     private(set) var shape = SplitShape(layout: .single, panes: [])
     private(set) var sizes = SplitSizes.equal
@@ -228,7 +234,22 @@ final class SplitGridView: NSView, NSSplitViewDelegate {
         return paneID(containing: view)
     }
 
+    /// The window itself is the first responder: nobody has the keyboard. Whoever ended a field mostly hands it on in the same breath (the
+    /// search field, a rename, a new arrangement of the panes), so look again a moment later.
+    private func keyboardMayBeLost() {
+        guard let window, window.firstResponder === window, !looksForKeyboard else { return }
+        looksForKeyboard = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
+            guard let self else { return }
+            looksForKeyboard = false
+            guard let window = self.window, window.isVisible, window.firstResponder === window else { return }
+            keyboardRescues += 1
+            onKeyboardLost?()
+        }
+    }
+
     private func keyboardMoved() {
+        keyboardMayBeLost()
         // a window that is being put on screen picks a first key view on its own (the first pane's list): that is AppKit, not the
         // user — the active pane a session saved stays, and `present` gives it the keyboard
         guard shape.ids.count > 1, window?.isVisible == true, let id = keyboardPane else { return }

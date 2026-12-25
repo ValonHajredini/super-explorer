@@ -241,7 +241,7 @@ final class TerminalSession {
         if follow.shellMoved(to: real, paneIsAt: beside?.realPath, follow: TerminalSettings.shared.follow, userActed: userActed),
             let target
         {
-            model.navigate(target, to: folder)
+            model.navigate(target, to: folder, byUser: false)
         }
     }
 

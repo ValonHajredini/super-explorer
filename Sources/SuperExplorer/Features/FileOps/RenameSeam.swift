@@ -26,6 +26,15 @@ extension CommandContext {
     var isEditingText: Bool { (window.window?.firstResponder as? NSText)?.isEditable == true }
 }
 
+extension PaneContext {
+    /// May a name open for editing in this pane now? The name of a new folder does so only once the listing shows it, up to two seconds after
+    /// it was asked for. By then the user may have gone on, to the terminal or into the search field: the name must not take the keyboard
+    /// away from there (X28).
+    var mayEditName: Bool {
+        isActivePane && (!window.commandContext(paneID: paneID).isEditingText || window.splitGrid?.keyboardPane == paneID)
+    }
+}
+
 extension WindowContext {
     /// Start renaming `url` in pane `paneID` (see `RenameableContent`).
     func beginRename(_ url: URL, in paneID: PaneID) {

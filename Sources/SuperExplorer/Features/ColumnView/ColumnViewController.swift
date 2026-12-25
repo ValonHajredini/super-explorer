@@ -184,6 +184,9 @@ final class ColumnViewController: NSViewController, NSBrowserDelegate, Focusable
         apply(wanted, shown: shown, rebuild: rootChanged || shown.columns.first?.folder != wanted.columns.first?.folder)
     }
 
+    /// Has the browser selected what the pane says? It hears of a new selection a turn later.
+    var showsThePane: Bool { model.pane(paneID).map { currentPlan().matches(plan(for: $0)) } ?? true }
+
     private func plan(for pane: PaneState) -> ColumnPlan {
         var isFolder = false
         if pane.selection.count == 1, let only = pane.selection.first {

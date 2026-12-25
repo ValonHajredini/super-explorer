@@ -13,6 +13,10 @@ final class BrowserModel {
     /// Where each pane's view says it is scrolled right now (`ScrollStateful`): asked for the moment a pane LEAVES a
     /// folder, so Back / Forward bring it back at the same place (N1). Registered by `PaneViewController`.
     @ObservationIgnored var scrollSavers: [PaneID: @MainActor () -> ScrollState?] = [:]
+    /// Goes up whenever the user goes somewhere in the pane they are in (a folder, Back, Up). What they were typing in the search field or the
+    /// address bar is over then, and the files get the keyboard (`PaneAreaViewController`). A folder that was renamed or went away under
+    /// the pane, or a terminal's `cd` beside it, does not count: they take nothing from who is typing.
+    private(set) var journeys = 0
 
     init(startPath: URL) {
         state = BrowserState(startPath: startPath)
@@ -80,19 +84,25 @@ final class BrowserModel {
 
     // MARK: actions
 
-    func navigate(_ id: PaneID, to url: URL, select: [URL] = [], replace: Bool = false) {
+    /// `byUser: false` = nobody asked for it here (the terminal beside this pane went to another folder).
+    func navigate(_ id: PaneID, to url: URL, select: [URL] = [], replace: Bool = false, byUser: Bool = true) {
         // `replace` moves what the pane already shows (a vanished folder, an ejected drive): a terminal only takes the new name
         guard let id = replace ? id : filePane(for: id, at: url) else { return }
         if !replace { rememberScroll(id) }
         state.navigate(id, to: url, select: select, replace: replace)
-        sync(id)
+        if replace || !byUser { sync(id) } else { arrived(id) }
     }
 
-    func goBack(_ id: PaneID) { guard let id = filePane(for: id) else { return }; rememberScroll(id); if state.goBack(id) { sync(id) } }
-    func goForward(_ id: PaneID) { guard let id = filePane(for: id) else { return }; rememberScroll(id); if state.goForward(id) { sync(id) } }
-    func goUp(_ id: PaneID) { guard let id = filePane(for: id) else { return }; rememberScroll(id); if state.goUp(id) { sync(id) } }
+    func goBack(_ id: PaneID) { guard let id = filePane(for: id) else { return }; rememberScroll(id); if state.goBack(id) { arrived(id) } }
+    func goForward(_ id: PaneID) { guard let id = filePane(for: id) else { return }; rememberScroll(id); if state.goForward(id) { arrived(id) } }
+    func goUp(_ id: PaneID) { guard let id = filePane(for: id) else { return }; rememberScroll(id); if state.goUp(id) { arrived(id) } }
     /// Walk to an entry of the pane's history (a Back / Forward button's menu).
-    func go(_ id: PaneID, toHistory index: Int) { rememberScroll(id); if state.go(id, toHistory: index) { sync(id) } }
+    func go(_ id: PaneID, toHistory index: Int) { rememberScroll(id); if state.go(id, toHistory: index) { arrived(id) } }
+
+    private func arrived(_ id: PaneID) {
+        if id == state.activePane.id { journeys += 1 }
+        sync(id)
+    }
 
     // MARK: terminals (TM1: `Features/Terminal`; the rules are Core's `TerminalPane`)
 

@@ -9,12 +9,14 @@ extension ColumnViewController: RenameableContent {
     func beginRename(_ url: URL) { beginRename(url.fileNormalized, attemptsLeft: 40) }
 
     private func beginRename(_ url: URL, attemptsLeft: Int) {
-        guard let place = self.place(of: url) else {
-            // the item was only just made and the listing is still catching up
+        // the item was only just made: the listing is still catching up, or the browser has not selected it yet. When it does (it is given
+        // half a second) it takes the keyboard for its column, which would end the editing before a letter is typed
+        guard showsThePane || attemptsLeft <= 30, let place = self.place(of: url) else {
             guard attemptsLeft > 0 else { return }
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in self?.beginRename(url, attemptsLeft: attemptsLeft - 1) }
             return
         }
+        guard context.mayEditName else { return }  // the user went on while the item was not listed yet
         browser.scrollRowToVisible(place.row, inColumn: place.column)
         guard let table = columnTable(place.column) else { return }
         let field = NSTextField(string: place.entry.name)

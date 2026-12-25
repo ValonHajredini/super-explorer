@@ -116,6 +116,11 @@ final class SplitViewFeature: Feature {
                     guard let next = tab.shape.next(after: tab.activePaneID) else { return }
                     ctx.window.window?.contentViewController?.paneController(next)?.focusContent()
                 })
+            // …and lets go of the keyboard, as AppKit does when the view that has it leaves the window
+            app.commands.add(
+                Command(id: "split.e2e-keyboard-to-nobody", order: 915, title: "E2E Keyboard to Nobody") { ctx in
+                    ctx.window.window?.makeFirstResponder(nil)
+                })
             // …and moves the column divider 100 pt the way VoiceOver does, through the splitter's accessibility value
             app.commands.add(
                 Command(id: "split.e2e-accessibility-divider", order: 913, title: "E2E Accessibility Divider") { ctx in
@@ -264,6 +269,7 @@ enum SplitProbe {
             "fullKeyboardAccess": SplitActions.tabWalksControls,
             "firstResponder": controller.window.map { String(describing: type(of: $0.firstResponder ?? $0)) } ?? "",
             "keyboardMoves": grid?.keyboardMoves ?? 0,
+            "keyboardRescues": grid?.keyboardRescues ?? 0,
             "lastPress": PaneActivation.lastPress,
         ]
     }
