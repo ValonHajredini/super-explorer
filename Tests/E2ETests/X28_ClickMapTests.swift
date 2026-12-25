@@ -859,6 +859,47 @@ struct ClickMapTests {
         }
     }
 
+    /// Claude Code, vim, htop ask the terminal for the mouse: every press goes on to the program. It still makes the terminal the active part.
+    @Test("a program that takes the mouse: a press in it makes the terminal the active part, and the keys that follow are the program's", arguments: ["1000", "1002", "1003", "1049;1003"])
+    func aProgramThatTakesTheMouse(tracking: String) async throws {
+        let home = try Self.makeHome()
+        defer { home.delete() }
+        // the kind of tracking, reports as Claude Code asks for them (1006), keys one by one; 1049 = a screen of its own
+        try home.write(
+            "Projects/mouse.zsh",
+            """
+            printf '\\e[?%sh\\e[?1006h' $1
+            stty raw -echo
+            print -n 'ready '
+            while read -k 1 c; do [[ $c == q ]] && break; [[ $c == x ]] && print -n X; done
+            stty sane
+            printf '\\e[?1000l\\e[?1002l\\e[?1003l\\e[?1006l\\e[?1049l\\nended\\n'
+
+            """)
+        try await SuperExplorerApp.withApp(startPath: home.path("Projects/app"), home: home.path, env: Self.env) { app in
+            try await Self.openTerminal(app, view: "List")
+            try await TerminalPaneE2ETests.run(app, "zsh ../mouse.zsh '\(tracking)'")
+            try await TerminalPaneE2ETests.waitForText(app, "ready ")
+            let files = try await Self.visibleArea(app, 1), terminal = try await Self.visibleArea(app, 2)
+            var missed: [String] = []
+            for round in 0..<6 {
+                let across = Double(round % 3) / 2, down = Double(round / 3)
+                let there = Point(x: files.midX, y: files.maxY - 30 - Double(round) * 9)
+                let here = Point(x: terminal.minX + 10 + (terminal.width - 20) * across, y: terminal.minY + 60 + (terminal.height - 100) * down)
+                for (pane, point) in [(1, there), (2, here)] {
+                    try await app.click(x: point.x, y: point.y)
+                    let (yes, split) = try await Self.holds(app, pane: pane)
+                    if !yes { missed.append("round \(round), pane \(pane): \(Self.describe(split))") }
+                }
+                try await app.type("x")
+            }
+            Self.report("a program that takes the mouse (\(tracking))", 12, missed)
+            try await TerminalPaneE2ETests.waitForText(app, "XXXXXX")
+            try await app.type("q")
+            try await TerminalPaneE2ETests.waitForPrompt(app, "app")
+        }
+    }
+
     // MARK: a click that only means "here"
 
     @Test("back to the files with a click on the name of the file that is still selected: it does not start a rename")
