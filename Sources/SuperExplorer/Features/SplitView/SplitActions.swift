@@ -12,6 +12,12 @@ extension NSViewController {
 
 extension WindowContext {
     var splitGrid: SplitGridView? { window?.contentViewController?.splitGrid() }
+
+    /// The user is typing in a text field that is in no pane: the address bar, the search field, the preview's find field.
+    var typesOutsideThePanes: Bool {
+        guard let text = window?.firstResponder as? NSText, text.isEditable else { return false }
+        return splitGrid.map { !text.isDescendant(of: $0) } ?? true
+    }
 }
 
 /// What the split commands, the toolbar group, the pane header and the divider keys do. Each goes through the model; the grid follows.

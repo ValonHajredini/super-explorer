@@ -364,6 +364,7 @@ struct ClickMapTests {
                 ("⌘]", "Documents", { try await $0.key("cmd+]") }),
                 ("⌘[", "Projects/app", { try await $0.key("cmd+[") }),
                 ("Go ▸ Enclosing Folder", "Projects", { try await $0.menu(["Go", "Enclosing Folder"]) }),
+                ("another view", "Projects", { try await $0.key("cmd+1") }),
             ]
             for (name, folder, go) in steps {
                 try await app.key(field)
@@ -651,6 +652,52 @@ struct ClickMapTests {
             Self.report("\(view): files that change", 16, missed)
             changes.cancel()
             #expect(await changes.value > 60, "the folder was busy")
+        }
+    }
+
+    /// An agent renames, deletes or writes anew the very folder the user is looking at. The pane says "no longer exists" for a moment, then its
+    /// files are back — and that new list took the keyboard from whoever was typing an address: the rest of it selected files.
+    @Test("the folder itself is renamed, deleted or replaced while the user types an address: every letter arrives", arguments: ["Icons", "List", "Columns", "Gallery"])
+    func theFolderGoesBehindTheUser(view: String) async throws {
+        let home = try Self.makeHome()
+        defer { home.delete() }
+        try await SuperExplorerApp.withApp(startPath: home.path("Projects/app"), home: home.path, env: Self.env) { app in
+            if view != "List" { try await app.chooseView(view) }
+            func address(_ text: String) async throws {
+                try await app.key("cmd+l")
+                try await app.waitUntil("the address bar is a field") { $0.feature("pathbar")["editing"].bool == true }
+                try await app.type(text)
+            }
+            for (number, change) in ["renamed", "away for a moment", "deleted", "deleted with the one around it"].enumerated() {
+                let around = "Projects/work-\(number)", folder = around + "/build", what = "\(view), \(change)"
+                try home.mkdir(folder)
+                for file in 1...5 { try home.write("\(folder)/part-\(file).txt", "part") }
+                try await address(home.path(folder))
+                try await app.key("return")
+                try await app.waitUntil("\(what): in the folder") { $0.pane.path == home.path(folder) && $0.pane.visibleNames.count == 5 }
+                let target = home.path("Documents"), half = target.index(target.startIndex, offsetBy: target.count / 2)
+                try await address(String(target[..<half]))
+                let lands: String
+                switch change {
+                case "renamed": try home.rename(folder, to: around + "/build-2"); lands = around + "/build-2"
+                case "deleted": try home.remove(folder); lands = around
+                case "deleted with the one around it": try home.remove(around); lands = "Projects"
+                default:
+                    try home.rename(folder, to: around + "/elsewhere")
+                    try await Task.sleep(for: .milliseconds(250))
+                    try home.rename(around + "/elsewhere", to: folder)
+                    lands = folder
+                }
+                try await app.waitUntil("\(what): the pane is where it belongs") {
+                    $0.pane.path == home.path(lands) && $0.feature("access")["screens"].array.isEmpty && $0.pane.loadState == "loaded"
+                }
+                try await Task.sleep(for: .milliseconds(change == "away for a moment" ? 900 : 300))
+                try await app.type(String(target[half...]))
+                let state = try await app.state(light: true)
+                #expect(state.feature("pathbar")["editing"].bool == true, "\(what): the address bar lost the keyboard: \(Self.describe(state.feature("split")))")
+                try await app.key("return")
+                try await app.waitUntil("\(what): the address, letter by letter") { $0.pane.path == target }
+            }
         }
     }
 

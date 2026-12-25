@@ -295,24 +295,9 @@ final class SearchFieldBinder: NSObject, NSSearchFieldDelegate, NSMenuDelegate {
         {
             paneID = files
         }
-        let wasSearching = context.model.pane(paneID)?.isSearching == true
+        // Emptying the field (⌫ over the last letter) ends the search, and the folder's list comes back. The user is still typing here
+        // (Finder keeps the field), so the list leaves the keyboard where it is (`PaneContext.giveKeyboard`).
         context.search.setQuery(field.stringValue, in: paneID)
-        // Emptying the field (⌫ over the last letter) ends the search and the folder's list comes back — and a list takes the
-        // keyboard when it appears. The user is still typing here (Finder keeps the field), so the keyboard stays in the field.
-        // (Every change comes here twice, as the field's action and as its notification: the second finds the search ended.)
-        let isEmpty = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        if wasSearching || !isEmpty { wasEmptied = isEmpty }
-    }
-
-    /// The search was ended by emptying the field, and the folder's list is about to come back.
-    private var wasEmptied = false
-
-    /// Asked once, by the list as it appears: is the user still typing in the field? Whoever pressed Esc or clicked into the files in the
-    /// meantime is not. (The list used to take the keyboard and the field to fetch it back for a fifth of a second — also from who had
-    /// just left it, X28.)
-    func keepsKeyboard() -> Bool {
-        defer { wasEmptied = false }
-        return wasEmptied && hasKeyboard
     }
 
     @objc private func pickScope(_ sender: NSMenuItem) {
@@ -389,9 +374,6 @@ extension SearchStore {
 
     /// ⌘F.
     func focusField() { binder.focus() }
-
-    /// The list that comes back because the field was emptied leaves the keyboard there (`SearchFieldBinder.keepsKeyboard`).
-    func fieldKeepsKeyboard() -> Bool { binder.keepsKeyboard() }
 
     /// Closes the pane's search and, when asked, puts the keyboard back in the folder's list.
     func endSearch(in paneID: PaneID, focusPane: Bool) {

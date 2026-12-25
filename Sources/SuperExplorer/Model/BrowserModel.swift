@@ -13,9 +13,9 @@ final class BrowserModel {
     /// Where each pane's view says it is scrolled right now (`ScrollStateful`): asked for the moment a pane LEAVES a
     /// folder, so Back / Forward bring it back at the same place (N1). Registered by `PaneViewController`.
     @ObservationIgnored var scrollSavers: [PaneID: @MainActor () -> ScrollState?] = [:]
-    /// Goes up whenever the user goes somewhere in the pane they are in (a folder, Back, Up). What they were typing in the search field or the
-    /// address bar is over then, and the files get the keyboard (`PaneAreaViewController`). A folder that was renamed or went away under
-    /// the pane, or a terminal's `cd` beside it, does not count: they take nothing from who is typing.
+    /// Goes up whenever the user goes somewhere in the pane they are in (a folder, Back, Up) or chooses another view for it. What they were
+    /// typing in the search field or the address bar is over then, and the files get the keyboard (`PaneAreaViewController`). A folder that was
+    /// renamed or went away under the pane, or a terminal's `cd` beside it, does not count: they take nothing from who is typing.
     private(set) var journeys = 0
 
     init(startPath: URL) {
@@ -223,7 +223,13 @@ final class BrowserModel {
         state.setSelection(id, wanted, anchor: anchor, normalized: true)
     }
 
-    func setViewMode(_ id: PaneID, _ mode: String) { guard let id = filePane(for: id) else { return }; state.setViewMode(id, mode); sync(id) }
+    /// `remembered`: the folder the pane came to has a view of its own (`FolderViewMemoryFeature`); else the user chose it.
+    func setViewMode(_ id: PaneID, _ mode: String, remembered: Bool = false) {
+        guard let id = filePane(for: id) else { return }
+        let changes = state.pane(id)?.viewMode != mode
+        state.setViewMode(id, mode)
+        if changes, !remembered { arrived(id) } else { sync(id) }
+    }
     func setSort(_ id: PaneID, _ sort: SortSpec) { guard let id = filePane(for: id) else { return }; state.setSort(id, sort); sync(id) }
     func setShowHidden(_ id: PaneID, _ on: Bool) { guard let id = filePane(for: id) else { return }; state.setShowHidden(id, on); sync(id) }
     /// List the files tagged `name` in the pane (T1); `nil` = the folder again. The entries come from `PaneEntrySources`.

@@ -20,7 +20,11 @@ struct InSightTests {
         var frame: CGRect?, area = CGRect.zero
         for _ in 0..<40 {
             area = try await ClickMapTests.visibleArea(app, 1)
-            frame = try await app.elements().first { $0.identifier == "entry:\(fx.path(name))" && $0.frame.width > 0 }?.frame
+            let elements = try await app.elements()
+            // …below the "Open here" bar and the list's header
+            let bars = elements.filter { ($0.identifier == "launcher.bar" || $0.identifier.hasPrefix("column:")) && $0.frame.width > 0 && $0.frame.minX < area.maxX }
+            if let top = bars.map(\.frame.maxY).max(), top > area.minY { area = CGRect(x: area.minX, y: top, width: area.width, height: area.maxY - top) }
+            frame = elements.first { $0.identifier == "entry:\(fx.path(name))" && $0.frame.width > 0 }?.frame
             if let frame, frame.minY >= area.minY - 1, frame.maxY <= area.maxY + 1 { return }
             try await Task.sleep(for: .milliseconds(50))
         }

@@ -371,9 +371,10 @@ struct R1_AtHomeTests {
             try await app.waitUntil(timeout: 10, "the pane stepped to Projects with its columns") {
                 $0.pane.path == p("Projects") && $0.columns.folders == [fx.path, p("Projects")] && Self.screens($0).isEmpty
             }
+            // (the column shows the folder's cached listing until the fresh one is in, some 40 ms: X28)
+            try await app.waitUntil("the column lists what is left") { $0.columns.names(1) == ["mobile-app"] }
             let state = try await app.state()
             #expect(state.feature("vanished")["notices"].strings == ["“api-server” was moved or deleted"], "the folder that went, not the one the pane was in")
-            #expect(state.columns.names(1) == ["mobile-app"])
             // every folder of the dead tree left the history with it: Back never walks into one
             #expect(state.pane.history == [fx.path, p("Projects")], "\(state.pane.history)")
         }

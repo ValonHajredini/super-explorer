@@ -53,11 +53,11 @@ final class PaneAreaViewController: NSViewController {
         if let typing = grid.keyboardPane, typing != tab.activePaneID, tab.panes.contains(where: { $0.id == typing && $0.isTerminal }) {
             focusActivePane()
         }
-        // …and the user went to a folder (Back, a row of the sidebar) while the search field or the address bar had the keyboard: they are
-        // done typing there, as in Finder, and the arrows are the files' (X28)
+        // …and the user went to a folder (Back, a row of the sidebar) or chose another view while the search field or the address bar had the
+        // keyboard: they are done typing there, as in Finder, and the arrows are the files' (X28)
         if journeys != context.model.journeys {
             journeys = context.model.journeys
-            if grid.keyboardPane == nil, (view.window?.firstResponder as? NSText)?.isEditable == true { focusActivePane() }
+            if context.typesOutsideThePanes { focusActivePane() }
         }
     }
 

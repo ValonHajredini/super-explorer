@@ -38,9 +38,11 @@ struct PaneContext {
 
 extension PaneContext {
     /// The pane's view has appeared: `view` in it gets the keyboard, so arrows and Return work without a click. Only in the active pane
-    /// (`isActivePane`), and not while the user is still typing in the search field whose last letter they deleted.
+    /// (`isActivePane`), and never from somebody who is typing (`typesOutsideThePanes`): a view appears by itself, too — the last letter of a
+    /// search was deleted, or an agent renamed the folder while the user typed an address (X28). Who did ask for it — went to a folder,
+    /// chose another view — is done typing: `BrowserModel.journeys`.
     func giveKeyboard(to view: NSView) {
-        guard isActivePane, !window.search.fieldKeepsKeyboard() else { return }
+        guard isActivePane, !window.typesOutsideThePanes else { return }
         view.window?.makeFirstResponder(view)
     }
 }

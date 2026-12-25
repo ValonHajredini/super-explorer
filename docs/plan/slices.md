@@ -565,8 +565,8 @@ much memory" (39.5 GB, after some days with thirteen tabs).*
   search field and the address bar, too, and whoever goes to a folder from there (Back, a row of the sidebar) can use the arrow keys at once.
 - A click that only comes back to the files (from the terminal, from another window) never starts renaming the item under it. Whoever clicks the
   name of the selected file, or makes a new folder, and goes on to the terminal or the search field at once stays there: the name does not open behind them.
-- Files that change on their own — an agent renames or deletes the one that is selected — never take the keyboard from the terminal, the search
-  field or the address bar (in the column view they did, every time).
+- Files that change on their own — an agent renames or deletes the one that is selected, or the folder itself — never take the keyboard from the terminal, the
+  search field or the address bar (in the column view they did, every time; a folder that was renamed, deleted or written anew did in every view).
 - After Tab in a name that is being edited the name is kept and the arrow keys move through the files again (they were dead until a click).
   A new folder's name opens for editing in the column view as well.
 - With nothing selected in the icon view, an arrow key selects the first item (↑ / ←: the last).

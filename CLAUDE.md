@@ -1557,9 +1557,9 @@ results instead of its folder; Esc, an emptied field, Back or navigating away br
 - **Live results:** this app's own file operations search again (`FileJournal.didRecord` → `generation`); another app's changes reach the results through
   `SearchTreeWatcher` (one recursive FSEvents stream on the root while a walk scope is shown, folder-level events, 0.5 s): the hits that are gone leave the list
   (`SearchSession.dropVanished`, one `lstat` per hit, off the main thread). New files from elsewhere are not added until the next search; This Mac is not watched.
-- **Keyboard:** ⌫ over the last letter ends the search but keeps the keyboard in the field, so typing goes on there: the list that comes back asks before it takes
-  the keyboard (`PaneContext.giveKeyboard(to:)` → `SearchFieldBinder.keepsKeyboard()`), and gets it when the user has left the field by then. (The field used to fetch it
-  back for 0.2 s, also from who had just pressed Esc or clicked into the files: X28.)
+- **Keyboard:** ⌫ over the last letter ends the search but keeps the keyboard in the field, so typing goes on there: a list that appears never takes it from who is typing
+  (`PaneContext.giveKeyboard(to:)`), and gets it when the user has left the field by then. (The field used to fetch it back for 0.2 s, also from who had just pressed Esc or
+  clicked into the files: X28.)
 - **The end of a search is over before a new view looks (X28):** `PaneViewController` calls `SearchStore.follow()` before it makes a pane's view. Observation loops run in no fixed
   order, and a gallery that was made first found the hits still listed and nothing selected — so it selected the first hit, one time in three. Anything that hangs a state of
   its own on `PaneEntries.setOverride` has the same duty.
@@ -1997,14 +1997,17 @@ a caller says another), a view takes its own `PaneContext`.
   `makeFirstResponder`. Not while the window is being put on screen (`isVisible` is still false when AppKit picks a first key view of its
   own — that would undo the restored active pane). (2) **A pane view takes the keyboard in `viewDidAppear` only when it is the active pane's** — it calls `context.giveKeyboard(to:)`
   (`PaneContext.isActivePane`; list, icon, column and gallery views do) — a new view kind must do the same, or a pane that appears steals
-  the keyboard, and with (1) the active pane. (3) A layout change or closing a pane first ends a text field being edited in the grid
+  the keyboard, and with (1) the active pane. **Nor does it take it from a text field outside the panes** (`WindowContext.typesOutsideThePanes`: the address bar, the search field;
+  X28): a view also appears by itself — a folder an agent renames, deletes or writes anew is "no longer exists" for a moment and then a list again, and that list took the
+  keyboard from whoever was typing an address. (3) A layout change or closing a pane first ends a text field being edited in the grid
   (`SplitActions.finishEditing`: the rename field commits, as a click elsewhere would) — the rebuild would drop the typed name.
   (4) **Nobody never has it for long (X28)**: when the view with the keyboard leaves the window, or a field ends and AppKit finds no next one, the window itself is the
   first responder and every key goes nowhere. The grid sees that too, looks again after 0.1 s and gives it to the active pane (`SplitGridView.keyboardMayBeLost` →
   `onKeyboardLost`; `features.split.keyboardRescues` counts them, the e2e command `split.e2e-keyboard-to-nobody` makes one). It is the net, not the way: who ends a
   field still says who is next. (5) **Who goes somewhere is in the files (X28)**: Back, Forward, Up, a row of the sidebar, a crumb or the Go menu while the search field
-  or the address bar has the keyboard gives it to the files (`BrowserModel.journeys`, read by `PaneAreaViewController`). A folder that changed under the pane is not a
-  journey: `replace: true` (vanished, ejected), `followMoves`, and `byUser: false` (the terminal's `cd` beside it) take nothing from who is typing.
+  or the address bar has the keyboard gives it to the files (`BrowserModel.journeys`, read by `PaneAreaViewController`); so does choosing another view. A folder that changed under the pane is not a
+  journey: `replace: true` (vanished, ejected), `followMoves`, `byUser: false` (the terminal's `cd` beside it) and a view the folder remembers (`setViewMode(…, remembered: true)`)
+  take nothing from who is typing.
 - **Keys — none is Finder's, none collides with another command here** (verified against the registry): **⌃⌘1 / 2 / 3 / 4** Single / Split
   Right / Split Down / Four Panes (⌘1–4 are the views, ⌥1–9 the launcher; ⌃ + ⌘ is the pair Finder leaves alone), **Tab / ⇧Tab** next /
   previous pane (the dual-pane file managers' key — ForkLift, Commander One, Total Commander; a hidden shortcut, **never a menu key
