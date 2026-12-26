@@ -30,6 +30,12 @@ final class PaneAreaViewController: NSViewController {
             guard let self, SplitActions.finishEditing(in: context) else { return }
             focusActivePane()
         }
+        // the file whose name is being typed there is not shown any more: the name is kept, as when the user goes themselves
+        context.model.onTakenElsewhere = { [weak self] id in
+            guard let self, let pane = controllers[id]?.view, InlineRename.isEditing(in: pane) else { return }
+            SplitActions.finishEditing(in: context)
+            focusActivePane()
+        }
         loop = ObservationLoop { [weak self] in self?.sync() }
     }
 

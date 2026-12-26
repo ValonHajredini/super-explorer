@@ -37,9 +37,9 @@ enum SplitActions {
     /// it: taking the field's view out of the window would drop what was typed.
     @discardableResult
     static func finishEditing(in window: WindowContext) -> Bool {
-        guard let nswindow = window.window, let editor = nswindow.firstResponder as? NSText, let grid = window.splitGrid,
-            editor.isDescendant(of: grid)
-        else { return false }
+        guard let nswindow = window.window else { return false }
+        if InlineRename.leaveParked(in: nswindow) { return true }
+        guard let editor = nswindow.firstResponder as? NSText, let grid = window.splitGrid, editor.isDescendant(of: grid) else { return false }
         nswindow.makeFirstResponder(nil)
         return true
     }

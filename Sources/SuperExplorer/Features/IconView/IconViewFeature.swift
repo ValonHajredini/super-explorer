@@ -57,7 +57,7 @@ final class IconViewFeature: Feature {
 
         app.testState.add(
             TestStateContribution(id: "icon-view") {
-                IconViewProbe.current?.snapshot() ?? [:]
+                (IconViewProbe.current?.snapshot() ?? [:]).merging(["parkedNames": IconViewProbe.parkedNames]) { own, _ in own }
             })
 
         // a scripted scroll to measure how evenly the frames come (never offered to a user)
@@ -76,6 +76,20 @@ final class IconViewFeature: Feature {
                     Command(
                         id: id, order: 901, title: title, when: { $0.pane.viewMode == "icon" },
                         run: { _ in IconViewProbe.current?.scroll(toEnd: toEnd) }))
+            }
+            // the tile with the name that is being typed goes out of sight, and in the same turn the user goes on
+            for next in ["go.enclosing", "go.back", "view.as-list", "file.rename", "tag"] {
+                app.commands.add(
+                    Command(
+                        id: "icon-view.e2e-scrolled-away-then.\(next)", order: 902, title: "Scroll the Name Away, Then \(next)",
+                        when: { $0.pane.viewMode == "icon" },
+                        run: { ctx in
+                            let parked = IconViewProbe.current?.scrollAway {
+                                if next == "tag" { return ctx.model.setTaggedFiles(ctx.paneID, "Red") }
+                                CommandDispatcher.shared.run(commandID: next, in: ctx.window.commandContext(paneID: ctx.paneID))
+                            }
+                            if parked == true { IconViewProbe.parkedNames += 1 }
+                        }))
             }
         }
     }

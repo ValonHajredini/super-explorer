@@ -21,6 +21,8 @@ final class BrowserModel {
     /// click elsewhere keeps it. Left to the reload that follows, it was thrown away, and in the gallery its field stayed open over the next
     /// folder (X28). `PaneAreaViewController` sets it.
     @ObservationIgnored var onDeparture: (@MainActor () -> Void)?
+    /// Run just before a pane goes to another folder without being asked (the terminal beside it did a `cd`).
+    @ObservationIgnored var onTakenElsewhere: (@MainActor (PaneID) -> Void)?
     /// How often the user has selected something else in each pane: a click, an arrow key, a typed name. (What the app itself selects or lets
     /// go of does not count.) What an operation brings is not selected over their head: `Arrivals`.
     @ObservationIgnored private var picksByPane: [PaneID: Int] = [:]
@@ -96,6 +98,7 @@ final class BrowserModel {
         // `replace` moves what the pane already shows (a vanished folder, an ejected drive): a terminal only takes the new name
         if byUser, !replace { onDeparture?() }
         guard let id = replace ? id : filePane(for: id, at: url) else { return }
+        if !byUser, !replace, state.pane(id)?.path != url.fileNormalized { onTakenElsewhere?(id) }
         if !replace { rememberScroll(id) }
         state.navigate(id, to: url, select: select, replace: replace)
         if replace || !byUser { sync(id) } else { arrived(id) }

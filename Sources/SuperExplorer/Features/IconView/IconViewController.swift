@@ -636,6 +636,7 @@ final class IconViewController: NSViewController, NSCollectionViewDataSource, NS
 
     /// In the tile that shows the file now, else (it is out of sight) in a field of its own where that tile would be.
     private func goOnRenaming(_ renaming: InlineRename.Suspended) {
+        guard renaming.isWaiting else { return }  // the user went elsewhere in that turn, and the name was kept
         tilelessName?.field.removeFromSuperview()
         tilelessName = nil
         let url = renaming.url.fileNormalized
@@ -789,6 +790,17 @@ final class IconViewController: NSViewController, NSCollectionViewDataSource, NS
         let y = b.advance(to: timestamp, nominal: nominal, from: clip.bounds.origin.y, maxY: maxY)
         clip.scroll(to: NSPoint(x: -scrollView.contentInsets.left, y: y))
         scrollView.reflectScrolledClipView(clip)
+    }
+
+    /// The tile whose name is being edited is scrolled away and `then` happens in the same turn, before the grid has gone on with the name
+    /// (e2e only). Answers whether the name was parked at that moment.
+    func scrollAway(then: () -> Void) -> Bool {
+        let wasEditing = InlineRename.testState != nil
+        scroll(toEnd: true)
+        collectionView.layoutSubtreeIfNeeded()
+        let isParked = wasEditing && InlineRename.current != nil && InlineRename.testState == nil
+        then()
+        return isParked
     }
 
     /// Jump to the end / the start of the folder (e2e only).

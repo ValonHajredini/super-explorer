@@ -238,6 +238,65 @@ struct TypedNameTests {
         }
     }
 
+    /// The grid takes the tile away and goes on with the name a turn later. Who went to another folder in that very turn lost what they had typed.
+    @Test("the file is scrolled away and the user goes on in the same moment: the name is kept")
+    func goingOnWhileTheTileGoes() async throws {
+        let home = try Self.makeHome(files: 250)
+        defer { home.delete() }
+        let folder = home.path("Projects/app")
+        try await SuperExplorerApp.withApp(startPath: home.path("Projects"), home: home.path, env: ["SE_SPOTLIGHT_ROOT": home.path]) { app in
+            let ways: [(String, @Sendable (AppState) -> Bool)] = [
+                ("go.enclosing", { $0.pane.path == home.path("Projects") }),
+                ("go.back", { $0.pane.path != folder }),
+                ("view.as-list", { $0.pane.viewMode == "list" }),
+                ("tag", { $0.feature("tags")["pane"]["tag"].string == "Red" }),
+                ("file.rename", { $0.pane.path == folder }),
+            ]
+            for (number, (way, there)) in ways.enumerated() {
+                try await app.key("shift+cmd+g")
+                try await app.type(folder)
+                try await app.key("return")
+                try await app.waitUntil("\(way): in app") { $0.pane.path == folder && $0.pane.visibleNames.count == 250 }
+                if try await app.state().pane.viewMode != "icon" { try await app.chooseView("Icons") }
+                try await Task.sleep(for: .milliseconds(500))
+                let old = "file-01\(number).txt", new = "kept \(number).txt"
+                try await Self.rename(app, folder, old, typing: "kept \(number)")
+                #expect(try await app.command("icon-view.e2e-scrolled-away-then.\(way)"))
+                try await app.waitUntil("\(way): the user is there") { there($0) }
+                try await Self.expectKept(app, folder, old, new, way)
+                let state = try await app.state()
+                #expect(state.feature("icon-view")["parkedNames"].int == number + 1, "\(way): the name was not on its way when the user went on")
+                #expect(state.feature("fileops")["alert"].isNull, "\(way): \(state.feature("fileops")["alert"])")
+                // no other file got the name, and every tile says the name of its own file
+                #expect(try FileManager.default.contentsOfDirectory(atPath: folder).filter { $0.hasPrefix("file-") }.count == 249 - number)
+                for tile in state.feature("icon-view")["tiles"].array {
+                    let name = tile["name"].string ?? "", label = tile["label"].string ?? ""
+                    #expect(name.count > 14 || label == name, "\(way): the tile of \(name) says \(label)")
+                }
+                let (yes, split) = try await ClickMapTests.holds(app, pane: 1)
+                #expect(yes, "\(way): \(ClickMapTests.describe(split))")
+                if way == "tag" { try await app.key("escape") }
+            }
+        }
+    }
+
+    /// The terminal beside the files goes to another folder by itself while a name is being typed, and the files follow it.
+    @Test("a `cd` in the terminal beside the files takes them elsewhere: the name is kept", arguments: views)
+    func theTerminalGoesElsewhere(view: String) async throws {
+        let home = try Self.makeHome()
+        defer { home.delete() }
+        let folder = home.path("Projects/app")
+        try await SuperExplorerApp.withApp(startPath: folder, home: home.path, env: ClickMapTests.env) { app in
+            try await ClickMapTests.openTerminal(app, view: view)
+            try await app.type("sleep 5; cd ~/Documents")
+            try await app.key("return")
+            try await ClickMapTests.go(app, to: 1)
+            try await Self.rename(app, folder, "file-007.txt", typing: "a long name")
+            try await app.waitUntil(timeout: 12, "\(view): the files followed the terminal") { $0.pane.path == home.path("Documents") }
+            try await Self.expectKept(app, folder, "file-007.txt", "a long name.txt", "\(view), cd")
+        }
+    }
+
     @Test("a copy ends, a name was changed: the file the user has picked since stays selected; who picked nothing gets the new one", arguments: views)
     func whatArrivesTakesNoSelection(view: String) async throws {
         let home = try Self.makeHome()
