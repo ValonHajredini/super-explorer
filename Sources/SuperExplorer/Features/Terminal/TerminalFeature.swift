@@ -327,6 +327,7 @@ enum TerminalProbe {
                 "screen": session.screen,
                 "insertion": session.view.lastInsertion,
                 "picturePastes": session.view.picturePastes,
+                "programCopies": session.view.programCopies,
                 "paintings": session.view.paintings,
                 "painted": session.view.isPainted,
                 "shown": session.view.isShown,

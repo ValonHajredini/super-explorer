@@ -38,6 +38,38 @@ public enum TerminalKeys {
     }
 }
 
+/// What copies out of a terminal (TM10): ⌘C, and ⌃C while something is selected. Selecting never does.
+///
+/// A program that has the mouse (Claude Code's full screen, an editor) selects by itself: the terminal has no selection then,
+/// and only the program can copy its own. It is told about ⌘C in the way it asked to be told about keys, or not at all.
+public enum TerminalCopy {
+    public enum Answer: Equatable, Sendable {
+        /// Put the terminal's own selection on the clipboard.
+        case selection
+        /// Send the program `programKey`: what is selected is its own.
+        case program
+        case nothing
+    }
+
+    /// ⌘C as the kitty keyboard protocol writes it ("c" is 99, ⌘ alone is 1 + 8).
+    public static let programKey = "\u{1B}[99;9u"
+
+    /// ⌘C, Edit ▸ Copy and the right-click menu's Copy. `programReadsKeys`: the program asked for the kitty keyboard protocol —
+    /// any other would take the sequence for typed text. With no mouse it has no selection to copy, so it is left alone.
+    public static func command(hasSelection: Bool, programHasMouse: Bool, programReadsKeys: Bool) -> Answer {
+        if hasSelection { return .selection }
+        return programHasMouse && programReadsKeys ? .program : .nothing
+    }
+
+    /// ⌃C copies what the terminal has selected, and the selection goes, so the next ⌃C interrupts. With nothing selected it is
+    /// the program's, always. (`hasSelection` is asked for ⌃C only: the answer may cost the text of 10,000 lines.)
+    public static func controlC(
+        _ key: TerminalKeys.Key, command: Bool, option: Bool, control: Bool, shift: Bool, hasSelection: @autoclosure () -> Bool
+    ) -> Bool {
+        key == .character("c") && control && !command && !option && !shift && hasSelection()
+    }
+}
+
 /// The 16 ANSI colours, light and dark (Hap's `--term-*`): macOS has no semantic colour for them. Text and background are the
 /// system's own.
 public enum TerminalPalette {

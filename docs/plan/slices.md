@@ -523,6 +523,17 @@ pane in icons beside a terminal that said "165 items", had its scroll bar, and s
 - List, columns and gallery keep showing theirs through the same moment (they already did; now a test says so).
 - Lane: `Features/IconView` (`IconViewController.putBackOnAxis`); the test seam `split.e2e-impossible-insets` in `Features/SplitView`.
 
+### TM10 · Selecting in a terminal never copies
+*The owner said (26 December 2026): a double-click or a selection in the terminal sometimes puts the text on the clipboard by itself. It
+should only be copied with ⌘C, and with ⌃C.*
+- Double-clicking a word or dragging over text in a terminal selects it and leaves the clipboard alone.
+- ⌘C copies what is selected. ⌃C copies it, too, while something is selected, and lets the selection go; with nothing selected ⌃C
+  interrupts, as ever.
+- In a program that has the mouse and selects by itself (Claude Code's full screen) ⌘C reaches the program, which copies its own
+  selection. Before, Edit ▸ Copy was dimmed there and ⌘C did nothing.
+- Not the app's to change: Claude Code copies on select by itself until its `/config` ▸ Copy on select is off.
+- Lane: Core `TerminalCopy`, `TerminalPaneView`. Tests `TM10_TerminalCopyTests`, `TerminalKeysTests`.
+
 ### TM9 · A running session survives closing the window
 *The owner said (19 December 2026): when Claude Code is working in a terminal pane and takes a while, and the window is closed with the
 red button, opening the window again should bring back that same Claude session, still running, instead of ending it.*
