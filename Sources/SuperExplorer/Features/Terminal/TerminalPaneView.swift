@@ -11,6 +11,8 @@ final class TerminalPaneView: TerminalView, RawKeyResponder {
     private(set) var lastInsertion = ""
     /// How often a paste of a picture was announced to the program (the test driver).
     private(set) var picturePastes = 0
+    /// How often ⌘C was handed to the program, which has a selection of its own (the test driver).
+    private(set) var programCopies = 0
     /// A line of the right-click menu that splits or closes a shell (TM3).
     var onMenuAction: ((MenuAction) -> Void)?
     /// Is there another shell in this pane to close a split of? (the menu line is only there then)
@@ -130,6 +132,14 @@ final class TerminalPaneView: TerminalView, RawKeyResponder {
         case nil: key = .other
         }
         let flags = event.modifierFlags
+        if TerminalCopy.controlC(
+            key, command: flags.contains(.command), option: flags.contains(.option), control: flags.contains(.control),
+            shift: flags.contains(.shift), hasSelection: selectedText != nil)
+        {
+            copy(self)
+            selectNone()
+            return true
+        }
         switch TerminalKeys.action(
             key, command: flags.contains(.command), option: flags.contains(.option), control: flags.contains(.control),
             shift: flags.contains(.shift))
@@ -158,11 +168,29 @@ final class TerminalPaneView: TerminalView, RawKeyResponder {
 
     // MARK: copy and paste (the app's pasteboard: a test never touches the developer's clipboard)
 
+    private var selectedText: String? { getSelection().flatMap { $0.isEmpty ? nil : $0 } }
+
+    /// Asked at every look at the Edit menu, so it does not read the selected text.
+    private var copyAnswer: TerminalCopy.Answer {
+        let terminal = getTerminal()
+        return TerminalCopy.command(
+            hasSelection: selectionActive, programHasMouse: terminal.mouseMode != .off,
+            programReadsKeys: terminal.keyboardEnhancementFlags.contains(.disambiguate))
+    }
+
+    /// The only way anything gets from here onto the clipboard: selecting does not copy (TM10).
     override func copy(_ sender: Any) {
-        guard let text = getSelection(), !text.isEmpty else { return }
-        let pasteboard = ClipboardState.shared.pasteboard
-        pasteboard.clearContents()
-        pasteboard.setString(text, forType: .string)
+        switch copyAnswer {
+        case .selection:
+            guard let text = selectedText else { return }
+            let pasteboard = ClipboardState.shared.pasteboard
+            pasteboard.clearContents()
+            pasteboard.setString(text, forType: .string)
+        case .program:
+            programCopies += 1
+            send(txt: TerminalCopy.programKey)
+        case .nothing: break
+        }
     }
 
     override func paste(_ sender: Any) {
@@ -191,6 +219,7 @@ final class TerminalPaneView: TerminalView, RawKeyResponder {
         switch item.action {
         case #selector(undo(_:)), #selector(redo(_:)): return false
         case #selector(clearScreen): return true
+        case #selector(copy(_:)): return copyAnswer != .nothing
         default: return super.validateUserInterfaceItem(item)
         }
     }

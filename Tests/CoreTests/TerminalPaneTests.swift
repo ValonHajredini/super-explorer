@@ -339,6 +339,33 @@ struct TerminalKeysTests {
         #expect(action(.left, "") == nil)
     }
 
+    // TM10: ⌘C, and ⌃C while something is selected, are the only ways to copy
+
+    @Test func commandCCopiesTheTerminalsSelectionElseAsksTheProgramThatHasOne() {
+        for mouse in [false, true] {
+            for keys in [false, true] {
+                #expect(TerminalCopy.command(hasSelection: true, programHasMouse: mouse, programReadsKeys: keys) == .selection)
+            }
+        }
+        #expect(TerminalCopy.command(hasSelection: false, programHasMouse: true, programReadsKeys: true) == .program)
+        // no mouse = no selection of its own (a shell at its prompt); no protocol = it would read the key as typed text
+        #expect(TerminalCopy.command(hasSelection: false, programHasMouse: false, programReadsKeys: true) == .nothing)
+        #expect(TerminalCopy.command(hasSelection: false, programHasMouse: true, programReadsKeys: false) == .nothing)
+        #expect(TerminalCopy.programKey == "\u{1B}[99;9u")
+    }
+
+    @Test func controlCCopiesOnlyWhileSomethingIsSelected() {
+        func copies(_ key: TerminalKeys.Key, _ flags: String, selected: Bool = true) -> Bool {
+            TerminalCopy.controlC(
+                key, command: flags.contains("m"), option: flags.contains("o"), control: flags.contains("c"), shift: flags.contains("s"),
+                hasSelection: selected)
+        }
+        #expect(copies(.character("c"), "c"))
+        #expect(!copies(.character("c"), "c", selected: false), "nothing selected: ⌃C interrupts")
+        for flags in ["", "m", "cs", "co", "cm"] { #expect(!copies(.character("c"), flags)) }
+        #expect(!copies(.character("d"), "c"))
+    }
+
     @Test func sixteenColoursEachWay() {
         #expect(TerminalPalette.light.count == 16 && TerminalPalette.dark.count == 16)
     }
