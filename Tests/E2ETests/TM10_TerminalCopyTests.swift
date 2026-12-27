@@ -39,7 +39,7 @@ struct TerminalCopyE2ETests {
     @Test("a double-click and a drag select and copy nothing; ⌘C copies; ⌃C copies what is selected, then interrupts")
     func selectingDoesNotCopy() async throws {
         try await Self.inTerminal { app, clipboard in
-            // a program that runs on without a word: a line of output would take the selection away
+            // a program that runs on without a word
             try await T.run(app, "clear; echo alpha-word; echo beta-word; sleep 600")
             try await T.waitForText(app, "\nbeta-word")
             let alpha = try await Self.point(app, onRowWith: "alpha-word")
@@ -66,6 +66,34 @@ struct TerminalCopyE2ETests {
             try await app.key("ctrl+c")
             try await T.wait(app, "interrupted") { $0["busy"].string == "" }
             #expect(clipboard() == second, "an interrupt copies nothing")
+        }
+    }
+
+    @Test("what is selected stays selected while a program prints, so ⌘C copies it; written over, it is let go (TM11)")
+    func selectionLivesThroughOutput() async throws {
+        try await Self.inTerminal { app, clipboard in
+            let folder = try #require(try await T.terminal(app)["folder"].string)
+            func say(_ name: String) { FileManager.default.createFile(atPath: folder + "/" + name, contents: nil) }
+            // prints two lines when told to, then writes over the first word
+            try await T.run(
+                app,
+                "clear; echo alpha-word; echo ready-77; until [ -e go ]; do sleep 0.1; done; echo log-1; echo log-2; until [ -e over ]; do sleep 0.1; done; printf '\\033[HOTHER-text\\033[9;1Hdone-77\\n'; sleep 600")
+            try await T.waitForText(app, "\nready-77")
+            let alpha = try await Self.point(app, onRowWith: "alpha-word")
+            try await app.click(x: alpha.x, y: alpha.y, count: 2)
+            try await T.wait(app, "the word is selected") { $0["selection"].string?.hasPrefix("alpha") == true }
+            let word = try #require(try await T.terminal(app)["selection"].string)
+
+            say("go")
+            try await T.waitForText(app, "\nlog-2")
+            #expect(try await T.terminal(app)["selection"].string == word, "two lines were printed: still selected")
+            try await app.key("cmd+c")
+            #expect(clipboard() == word)
+
+            say("over")
+            try await T.waitForText(app, "\ndone-77")
+            #expect(try await T.terminal(app)["selection"].string == "", "another text stands there now")
+            #expect(clipboard() == word)
         }
     }
 

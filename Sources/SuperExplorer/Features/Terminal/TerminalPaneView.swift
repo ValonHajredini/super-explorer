@@ -178,6 +178,18 @@ final class TerminalPaneView: TerminalView, RawKeyResponder {
             programReadsKeys: terminal.keyboardEnhancementFlags.contains(.disambiguate))
     }
 
+    /// The shell's output. What the user has selected stays selected while a program goes on printing, so ⌘C still finds it (TM11);
+    /// SwiftTerm lets go of it at every output unless its mouse reporting is off. A selection is a place, not a text: when
+    /// something else stands there now (overwritten, another screen, a full history moved up) it goes. A program that has the
+    /// mouse selects by itself: there an old selection of ours must not get in the way of its own.
+    func show(_ bytes: [UInt8]) {
+        guard selectionActive, getTerminal().mouseMode == .off, let selected = selectedText else { return feed(byteArray: bytes[...]) }
+        allowMouseReporting = false
+        feed(byteArray: bytes[...])
+        allowMouseReporting = true
+        if selectedText != selected { selectNone() }
+    }
+
     /// The only way anything gets from here onto the clipboard: selecting does not copy (TM10).
     override func copy(_ sender: Any) {
         switch copyAnswer {

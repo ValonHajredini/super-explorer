@@ -523,6 +523,15 @@ pane in icons beside a terminal that said "165 items", had its scroll bar, and s
 - List, columns and gallery keep showing theirs through the same moment (they already did; now a test says so).
 - Lane: `Features/IconView` (`IconViewController.putBackOnAxis`); the test seam `split.e2e-impossible-insets` in `Features/SplitView`.
 
+### TM11 · What is selected in a terminal stays selected while a program prints
+*The owner said (27 December 2026): ⌘C should work to copy in the terminal, too.*
+- Select a word while a server or a build goes on printing: it stays selected, also when it has scrolled away, and ⌘C copies it. Before,
+  the next line of output took the selection away and ⌘C copied nothing.
+- When the selected text itself changes (written over, another program's screen, a full history that moved up) the selection goes, so
+  ⌘C never copies something that was not selected.
+- Follows from TM10: ⌃C copies while something is selected, so with a selection it takes a second ⌃C to interrupt a program that prints.
+- Lane: `TerminalPaneView.show(_:)`. Test `TerminalCopyE2ETests/selectionLivesThroughOutput`.
+
 ### TM10 · Selecting in a terminal never copies
 *The owner said (26 December 2026): a double-click or a selection in the terminal sometimes puts the text on the clipboard by itself. It
 should only be copied with ⌘C, and with ⌃C.*

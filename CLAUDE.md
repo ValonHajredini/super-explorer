@@ -3251,6 +3251,8 @@ folder its shell is in, so splits, the session file and the pane header work on 
   **Selecting never copies (TM10, Core `TerminalCopy`)**; ⌘C does, and ⌃C while the terminal has something selected (the selection goes, so the next ⌃C interrupts). A program that has the
   mouse selects by itself and the terminal has no selection: ⌘C is then sent to it as the kitty protocol's key (`ESC[99;9u`), only when it asked for that protocol, else Copy is dimmed. **Claude Code's
   full screen copies on select by itself, with `pbcopy`** (measured on 2.1.358; OSC 52 is ignored here): the app cannot stop that, its own `/config` ▸ Copy on select (`copyOnSelect` in `~/.claude.json`, not `settings.json`) does. State `programCopies`.
+  **A selection lives through output (TM11, `TerminalPaneView.show(_:)`; the shell's output goes through it, never `feed`)**: SwiftTerm drops it at every output unless `allowMouseReporting` is
+  off, so it is off for just that call — not while a program has the mouse, whose own selection comes first — and the selection goes when its text is no longer what was selected.
   **⌘V with only a picture on the clipboard** (a screenshot) types nothing: a program that asked for bracketed pastes is sent an EMPTY
   one (`TerminalText.picturePaste`, what iTerm2 sends) and reads the picture itself — Claude Code attaches it, as for its own ⌃V
   (measured: an empty paste gives "[Image #1]"); anybody else is sent nothing. Text beside the picture is a paste of text. State `picturePastes`.

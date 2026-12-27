@@ -166,7 +166,7 @@ final class TerminalSession {
 
     private func received(_ bytes: [UInt8]) {
         tracker.output(now: Self.now)
-        view.feed(byteArray: bytes[...])
+        view.show(bytes)
         // a `cd` always ends in output (the next prompt): ask where the shell is once it has been quiet for a moment
         guard folderCheck == nil else { return }
         folderCheck = Task { [weak self] in
