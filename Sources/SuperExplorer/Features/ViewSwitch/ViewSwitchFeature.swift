@@ -15,5 +15,10 @@ final class ViewSwitchFeature: Feature {
                 make: { ViewLayoutMenu.makeItem(context: $0) },
                 refresh: { item, _ in item.viewLayoutMenu?.update(item) }))
         app.testState.add(TestStateContribution(id: "view-layout") { ViewLayoutProbe.snapshot() })
+        // the real pull-down, opened for a moment: what AppKit shows of the menu (never offered to a user)
+        if AppServices.shared.environment.isE2E {
+            app.commands.add(
+                Command(id: "view-layout.e2e-open-probe", order: 900, title: "Open the View and Layout Menu for a Moment", run: { _ in ViewLayoutProbe.probeOpenMenu() }))
+        }
     }
 }

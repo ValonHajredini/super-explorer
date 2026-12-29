@@ -457,13 +457,16 @@ extension E2EDriver {
         guard let item = find(toolbar.items) else { throw DriverError("no menu toolbar item '\(id)'") }
         let menu = item.menu
         menu.delegate?.menuNeedsUpdate?(menu)
-        let titles = menu.items.map(\.title)
+        // the lines the open menu SHOWS: a hidden item is no line (AppKit hides the first item of a pull-down's menu when it is
+        // replaced — "as Icons" was in the menu and not on screen); `index` counts the shown lines, like the titles
+        let shown = menu.items.filter { !$0.isHidden }
+        let titles = shown.map(\.title)
         var performed = false
-        if let index = p["index"] as? Int, menu.items.indices.contains(index) {
-            menu.performActionForItem(at: index)
+        if let index = p["index"] as? Int, shown.indices.contains(index) {
+            menu.performActionForItem(at: menu.index(of: shown[index]))
             performed = true
         }
-        return ["titles": titles, "performed": performed]
+        return ["titles": titles, "performed": performed, "hidden": menu.items.filter(\.isHidden).map(\.title)]
     }
 
     /// `contextMenu`: `{identifier | label | x, y [, index] [, pick] [, window]}` — the context menu a right-click at that element
