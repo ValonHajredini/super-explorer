@@ -2122,6 +2122,16 @@ toolbar's `refresh` (the window's observation loop), so the picture and the tick
   **The lines carry NO key equivalents** (measured on macOS 27.2): an item of another live menu with the same chord made AppKit strip it from the menu bar's own
   line — ⌘1–4 stopped working after the first navigation (`X25_ViewLayoutMenuTests.menuBarChordsSurvive`). The chords live on View / View ▸ Split only.
   The item has no `action`: a press anywhere opens the menu.
+- **A toolbar pull-down hides a NEW first item of its menu** (measured on macOS 27.2 with a probe app, SDK stamp 26.0 and 27, unified and expanded): the control behind an
+  `NSMenuToolbarItem` without an action is a pull-down `NSPopUpButton` (`NSToolbarPullDownButton`) that shares our menu, and the moment the item at index 0 is another OBJECT
+  (the menu emptied and refilled in `menuNeedsUpdate`, the same items taken out and put back, the old first one removed) AppKit sets `isHidden` on the new first one, at once —
+  the open menu began with "as List" and Icons could not be chosen (0.9.18–0.9.25). The menu the item is GIVEN (`item.menu =` with the items in it) shows every line, an item
+  changed in place stays, and un-hiding the first item right after the change holds. So `ViewLayoutMenu.fill` runs once before the item takes the menu and then **updates its
+  items in place** (title, picture, tick, enabled; a chosen item finds its line by `tag`), and a menu that cannot keep its items (the viewer's Open With, another list per file)
+  ends its rebuild with `NSMenu.showFirstItemOfPullDown()` (`App/PullDownMenu.swift`). A new pull-down toolbar menu does one of the two. An item WITH an action (Back / Forward)
+  is no pull-down. The driver's `toolbarMenu` answers the lines the menu SHOWS (hidden items are left out and listed in `hidden`; `index` counts the shown ones), and
+  `view-layout.e2e-open-probe` (e2e only) presses the real button, notes what the open menu shows (`features.view-layout.openProbe`: `opened`, `shown`, `accessible`, `hidden`,
+  `menuWindowOnScreen`) and closes it (`X25_ViewLayoutMenuTests.theOpenMenuShowsEveryLine`).
 - **The saved toolbar** (users who customised it): `ToolbarMigration.run(toolbarIdentifier:)` (first line of `ToolbarController`'s `toolbar`) rewrites the saved
   `NSToolbar Configuration …` once through Core `ToolbarConfigMigration.migrate` (both old ids → one `view-layout` at the place of the first one; a configuration with neither is left alone).
   Under e2e the real defaults are never touched: the file `<SE_USER_DATA>/e2e-toolbar-config.json` stands in (`features.view-layout.migration`).

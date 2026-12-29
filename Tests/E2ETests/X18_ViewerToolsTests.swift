@@ -375,6 +375,7 @@ struct X18_ViewerToolsTests {
             let titles = try await app.toolbarMenu("imageviewer.open-with", target: "imageviewer")
             #expect(titles.count >= 2, "the default app, divider(s) and Other…: \(titles)")
             #expect(titles.last == "Other…")
+            #expect(titles.first?.contains("(default)") == true, "the default app is the first line the menu SHOWS (the pull-down hid it): \(titles)")
             _ = try await app.toolbarMenu("imageviewer.open-with", pick: 0, target: "imageviewer")
             try await app.waitUntil("Open With opened it with the first app") { state in
                 state.feature("openwith")["opened"].array.count >= 2

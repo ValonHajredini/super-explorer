@@ -52,6 +52,40 @@ struct ViewLayoutMenuTests {
         }
     }
 
+    @Test("the open menu shows every line: all four views, \"as Icons\" first, as in Finder (AppKit hid a new first item as the pull-down's title)")
+    func theOpenMenuShowsEveryLine() async throws {
+        let fx = try Fixture.make(Self.tree)
+        defer { fx.delete() }
+        try await SuperExplorerApp.withApp(startPath: fx.path) { app in
+            let shown = Self.lines.map { $0.isEmpty ? "-" : $0 }
+            // brought up to date again and again, as every opening does: no line is lost
+            for round in 1...3 { #expect(try await app.viewLayoutMenu() == Self.lines, "round \(round)") }
+            // …nor after the view and the layout changed
+            try await app.chooseView("Icons")
+            try await app.waitUntil("icons") { $0.pane.viewMode == "icon" }
+            try await app.chooseLayout("Split Right")
+            try await app.waitUntil("two panes") { $0.feature("split")["paneCount"].int == 2 }
+            #expect(try await app.viewLayoutMenu() == Self.lines)
+            #expect(try await Self.state(app)["hiddenItems"].strings.isEmpty, "no item of the menu is hidden")
+
+            // the real menu, opened by a press on the real button, twice
+            for round in 1...2 {
+                #expect(try await app.command("view-layout.e2e-open-probe"))
+                let probe = try await Self.state(app)["openProbe"]
+                #expect(probe["opened"].bool == true && probe["closedByProbe"].bool == true, "round \(round): the menu opened: \(probe)")
+                #expect(probe["menuWindowOnScreen"].bool == true, "round \(round): the menu's window was on screen")
+                #expect(probe["shown"].strings == shown, "round \(round): \(probe["shown"].strings)")
+                #expect(probe["accessible"].strings == shown, "round \(round): what VoiceOver is given: \(probe["accessible"].strings)")
+                #expect(probe["hidden"].strings.isEmpty, "round \(round): hidden: \(probe["hidden"].strings)")
+            }
+            // the first line still does what it says
+            try await app.chooseView("List")
+            try await app.waitUntil("list") { $0.pane.viewMode == "list" }
+            try await app.chooseView("Icons")
+            try await app.waitUntil("icons again") { $0.pane.viewMode == "icon" }
+        }
+    }
+
     @Test("the pull-down's lines carry no key equivalents: with them AppKit stripped ⌘1–4 from the View menu after the first navigation")
     func menuBarChordsSurvive() async throws {
         let fx = try Fixture.make(Self.tree)

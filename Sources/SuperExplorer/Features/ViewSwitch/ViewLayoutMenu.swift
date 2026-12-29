@@ -36,6 +36,7 @@ final class ViewLayoutMenu: NSObject, NSMenuDelegate {
         super.init()
         menu.autoenablesItems = false
         menu.delegate = self  // weak: the toolbar item keeps this object alive (`makeItem`)
+        fill()  // before the toolbar item takes the menu: it shows every line of the menu it is given (`fill`)
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) { fill() }
@@ -92,19 +93,50 @@ final class ViewLayoutMenu: NSObject, NSMenuDelegate {
         return result
     }
 
+    /// The menu's rows as they are now: a line, or `nil` for a divider. A chosen item finds its line here by its `tag`.
+    private var rows: [Line?] = []
+
+    /// Bring the menu up to date **without replacing its items**: the lines are the same ones for as long as the app runs (the views
+    /// are registered at launch), so each item gets its line's title, picture, tick and enabled state in place. It matters: the
+    /// toolbar's control is a pull-down, and when the item at the top of its menu is another object AppKit hides the new one as the
+    /// pull-down's title — emptying and refilling the menu each time it opened left it without "as Icons"
+    /// (`NSMenu.showFirstItemOfPullDown`). Only when the rows themselves differ (never, today) is the menu made anew.
     func fill() {
-        menu.removeAllItems()
+        rows = []
         for line in lines() {
-            if line.startsBlock { menu.addItem(.separator()) }
-            let item = MenuClosureTarget.item(title: line.title) { [weak self] in self?.run(line) }
+            if line.startsBlock { rows.append(nil) }
+            rows.append(line)
+        }
+        let sameRows = menu.items.count == rows.count && zip(menu.items, rows).allSatisfy { item, row in item.isSeparatorItem == (row == nil) }
+        if !sameRows {
+            menu.removeAllItems()
+            for row in rows {
+                guard row != nil else {
+                    menu.addItem(.separator())
+                    continue
+                }
+                let item = NSMenuItem(title: "", action: #selector(choose(_:)), keyEquivalent: "")
+                item.target = self  // weak; the toolbar item keeps this object alive
+                menu.addItem(item)
+            }
+        }
+        for (index, item) in menu.items.enumerated() {
+            guard let line = rows[index] else { continue }
+            if item.title != line.title { item.title = line.title }
             item.image = NSImage(systemSymbolName: line.symbol, accessibilityDescription: line.title)
             item.state = line.checked ? .on : .off
             item.isEnabled = line.enabled
+            item.tag = index
             // No key equivalents on these lines, though the View menu shows the chords: measured on macOS 27.2, an item of another live
             // menu that carries the same chord makes AppKit strip it from the menu bar's own line (⌘1–4 stopped working after the first
             // navigation). The chords live on View and View ▸ Split alone; this menu is the mouse's way to the same commands.
-            menu.addItem(item)
         }
+        menu.showFirstItemOfPullDown()
+    }
+
+    @objc private func choose(_ sender: NSMenuItem) {
+        guard rows.indices.contains(sender.tag), let line = rows[sender.tag] else { return }
+        run(line)
     }
 
     private func run(_ line: Line) {

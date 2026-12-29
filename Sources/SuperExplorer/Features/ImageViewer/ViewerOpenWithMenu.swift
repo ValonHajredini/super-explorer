@@ -3,7 +3,8 @@ import SuperExplorerCore
 
 /// The viewer's **Open With ▸** menu (X18): the same list the right-click menu offers for the item on show — the default app first and
 /// marked, a divider, the other apps that can open it, a divider, "Other…" — opened through `OpenService` (recorded, never launched,
-/// under e2e). The menu is rebuilt every time it opens, for whatever is on show then.
+/// under e2e). The menu is rebuilt every time it opens, for whatever is on show then (and so ends with
+/// `NSMenu.showFirstItemOfPullDown`: its list is another one for every kind of file, it cannot keep its items).
 final class ViewerOpenWithMenu: NSObject, NSMenuDelegate {
     let menu = NSMenu(title: String(localized: "Open With"))
     private let current: () -> URL?
@@ -36,6 +37,8 @@ final class ViewerOpenWithMenu: NSObject, NSMenuDelegate {
                 menu.addItem(item)
             }
         }
+        // the toolbar's pull-down hides a NEW first item as its title: the default app was missing from the open menu
+        menu.showFirstItemOfPullDown()
     }
 
     @objc private func openWithApp(_ sender: NSMenuItem) {
