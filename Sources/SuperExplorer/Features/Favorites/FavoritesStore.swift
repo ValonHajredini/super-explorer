@@ -91,6 +91,9 @@ final class FavoritesStore {
 
     // MARK: asking
 
+    /// The list as it is now.
+    var pinned: PinnedFolders { folders }
+
     func isPinned(_ url: URL) -> Bool { folders.contains(url.path) }
 
     /// Is at least one of these folders not pinned yet? (No file system access: what menus ask while they validate.)
@@ -120,6 +123,13 @@ final class FavoritesStore {
         folders.add(wanted.map(\.path), at: slot)
         changed()
         return wanted
+    }
+
+    /// Pin folders that were looked at already (the Finder import), at the end. Nothing here touches the disk.
+    func importFolders(_ wanted: [PinnedFolder]) {
+        leaveDefaults()
+        guard !folders.append(wanted).isEmpty else { return }
+        changed()
     }
 
     func remove(_ path: String) {

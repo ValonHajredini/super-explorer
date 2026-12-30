@@ -109,6 +109,16 @@ public struct PinnedFolders: Sendable, Equatable {
         return fresh
     }
 
+    /// Pin `folders` after the last favourite with the names they carry. The ones that are pinned already and repeats are skipped.
+    @discardableResult
+    public mutating func append(_ folders: [PinnedFolder]) -> [PinnedFolder] {
+        let fresh = Set(unpinned(folders.map(\.path)))
+        var seen = Set<String>()
+        let added = folders.filter { fresh.contains($0.path) && seen.insert($0.key).inserted }
+        items.append(contentsOf: added)
+        return added
+    }
+
     @discardableResult
     public mutating func remove(_ path: String) -> Bool {
         let k = Self.key(path)

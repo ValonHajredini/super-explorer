@@ -141,6 +141,13 @@ final class WelcomeWindowController: NSWindowController, NSWindowDelegate, Close
         isHoldingWalks = true
     }
 
+    func releaseWalks() {
+        guard isHoldingWalks else { return }
+        isHoldingWalks = false
+        FolderSizeWalkGate.shared.release(reason: Self.holdReason)
+        FolderIcons.shared.setHoldsPrivacyGuarded(false, home: AppServices.shared.environment.home)
+    }
+
     /// Over the first browser window (the one in front); on the main screen when there is none.
     private func center(_ window: NSWindow) {
         let anchor = AppServices.shared.windows.focused?.window ?? AppServices.shared.windows.controllers.first?.window
@@ -167,11 +174,8 @@ final class WelcomeWindowController: NSWindowController, NSWindowDelegate, Close
     func windowWillClose(_ notification: Notification) {
         endGuard()
         flow.windowClosed()
-        if isHoldingWalks {
-            isHoldingWalks = false
-            FolderSizeWalkGate.shared.release(reason: Self.holdReason)
-            FolderIcons.shared.setHoldsPrivacyGuarded(false, home: AppServices.shared.environment.home)
-        }
+        // the question about Finder's favorites comes next: macOS's own questions wait until that is answered too
+        if !FinderImport.shared.followsWelcome { releaseWalks() }
         NotificationCenter.default.post(name: Self.didClose, object: self)
     }
 }
