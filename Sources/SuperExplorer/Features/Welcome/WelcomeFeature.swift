@@ -43,6 +43,11 @@ final class WelcomeFeature: Feature {
             MainActor.assumeIsolated { GettingStartedController.shared.activate() }
         }
 
+        // the Finder import that followed Welcome is over: the folder walks that were held for both may go
+        NotificationCenter.default.addObserver(forName: FinderImport.didClose, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated { if !WelcomeWindowController.shared.isOpen { WelcomeWindowController.shared.releaseWalks() } }
+        }
+
         // the window comes once the first browser window is there (the delegate makes it in `applicationDidFinishLaunching`)
         NotificationCenter.default.addObserver(forName: NSApplication.didFinishLaunchingNotification, object: nil, queue: .main) { _ in
             MainActor.assumeIsolated {

@@ -665,6 +665,13 @@ and the Help menu brings both back.
   **Getting Started** brings it back, with what is already ticked. It is remembered over a relaunch and is the same in every window.
 - Lane: `Features/Welcome`, Core `GettingStarted.swift`. Seam: a `titleBarItems` contribution (X19's).
 
+### FI1 · Bring your Finder favorites with you
+- Asked for on 30 December 2026. After an update, and for a new user right after Welcome, a dialog lists the folders of Finder's sidebar that are not in Super Explorer's yet, all
+  ticked, with a picture. **Import 5 Folders** adds the ticked ones under what is already in Favorites; **Not Now** (Esc, ⌘W) changes nothing.
+- It comes once. With nothing new in Finder it does not come at all. File ▸ **Import Favorites from Finder…** opens it at any time, and says so when there is nothing to import.
+- Nothing is removed from or reordered in Favorites, Finder's own list is only read, and macOS asks no permission for it.
+- Lane: `Features/FinderImport` (new), Core `FinderFavorites.swift`. Tests `FI1_FinderImportTests`, `FI1_FinderFavoritesTests`. Pictures `docs/screenshots/FI1-*.png`.
+
 ### TB2 · Tabs start after the sidebar
 - With the sidebar shown, the first tab starts at the sidebar's right edge, lined up with where the content area begins, instead of
   right beside the window's close / minimise / zoom buttons. Dragging the sidebar's divider moves the start of the tabs with it.

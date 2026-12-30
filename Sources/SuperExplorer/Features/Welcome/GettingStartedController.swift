@@ -60,6 +60,10 @@ final class GettingStartedController: NSObject, NSPopoverDelegate {
             self?.phaseChanged(ticking: ticking)
         }
         NotificationCenter.default.addObserver(forName: WelcomeWindowController.didClose, object: nil, queue: .main) { [weak self] _ in
+            // the question about Finder's favorites comes first, the list after it
+            MainActor.assumeIsolated { if !FinderImport.shared.followsWelcome { self?.welcomeClosed() } }
+        }
+        NotificationCenter.default.addObserver(forName: FinderImport.didClose, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.welcomeClosed() }
         }
     }

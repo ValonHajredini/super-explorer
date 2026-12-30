@@ -2,11 +2,11 @@ import AppKit
 import SwiftUI
 
 /// The pictures of onboarding (`Resources/welcome/<name>-light.jpg` / `-dark.jpg`, copied into the bundle by `make app`): the band at the top of
-/// Welcome's first four steps and the small one in Getting Started's last list. They are decoration: hidden from accessibility, and a missing
+/// Welcome's first four steps, the small one in Getting Started's last list and the band of the Finder import (FI1). They are decoration: hidden from accessibility, and a missing
 /// file is never a crash or a hole — the place shows a plain system fill instead.
 enum WelcomeArtwork {
     enum Name: String {
-        case hero, find, look, work, done
+        case hero, find, look, work, done, favorites
     }
 
     @MainActor private static var cache: [String: NSImage] = [:]
@@ -49,16 +49,18 @@ struct WelcomeArtworkImage: View {
 /// (a mask, so there is no edge in light or dark).
 struct WelcomeBand: View {
     let name: WelcomeArtwork.Name
+    var width = WelcomeWindowController.size.width
+    var height = Self.height
     static let height: CGFloat = 260
     static let fade: CGFloat = 40
 
     var body: some View {
         WelcomeArtworkImage(name: name)
-            .frame(width: WelcomeWindowController.size.width, height: Self.height)
+            .frame(width: width, height: height)
             .mask(
                 LinearGradient(
                     stops: [
-                        .init(color: .black, location: 0), .init(color: .black, location: (Self.height - Self.fade) / Self.height),
+                        .init(color: .black, location: 0), .init(color: .black, location: (height - Self.fade) / height),
                         .init(color: .clear, location: 1),
                     ], startPoint: .top, endPoint: .bottom)
             )

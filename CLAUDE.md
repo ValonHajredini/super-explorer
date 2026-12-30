@@ -3809,6 +3809,24 @@ The first thing a new user sees. **ON1** is a Welcome window with five steps; **
   inactive test app: Esc does not reach it, close the list with a click on the capsule. E2E: `Tests/E2ETests/ON2_GettingStartedTests.swift`; pictures `ON2-capsule`, `ON2-checklist[-dark]`,
   `ON2-checklist-all-done`, `ON2-tip-address-bar`, `ON2-capsule-with-update`.
 
+### Import favorites from Finder (FI1: `Features/FinderImport`, Core `FinderFavorites.swift`)
+
+A dialog asks **once** whether the folders of Finder's sidebar should come into Favorites: somebody who updated at the first launch of the new version, somebody new
+right after Welcome closes (Skip too), before Getting Started's list. File ▸ **Import Favorites from Finder…** (`favorites.import-finder`, `runWithoutWindow`) asks again at any time.
+
+- **Reading Finder's list** (`SystemFinderFavorites`): `LSSharedFileListCreate("com.apple.LSSharedFileList.FavoriteItems")` + `CopySnapshot`, off the main thread, never mounting a disk. Deprecated, but
+  measured on macOS 27.2: 10 ms, no privacy question, also from an ad-hoc app of its own; the file behind it (`com.apple.sharedfilelist`) answers "Operation not permitted" without Full Disk Access.
+  Swift trap: `kLSSharedFileListItemLast` is a magic pointer — retaining it (`takeUnretainedValue`) crashes; insert from C.
+- **What is offered** (`FinderFavorites.offer`, pure): folders on disk that are not pinned yet, in Finder's order; no Recents / saved searches, apps, Trash. iCloud Drive keeps Finder's name as the pin's
+  `label`. All ticked except one of our own five defaults (it is only offered because the user took it out). Import appends (`FavoritesStore.importFolders`), never removes or reorders.
+- **Once** = `FinderImportRecord` in settings `finder-import` (`shown` written when the dialog shows, then `imported` / `declined`; `nothing-new` when there was nothing to offer). A list that cannot be read
+  writes nothing and is tried at the next launch. `FinderImportDecision.decide` is the whole rule. It waits 0.6 s after launch so the restored windows are in order.
+- After a first run Welcome's holds (folder walks, Quick Look on Desktop / Documents / Downloads) stay until this dialog closes too (`FinderImport.followsWelcome`, `WelcomeWindowController.releaseWalks`).
+  Rows show the sidebar's SF Symbol, never the folder's icon: drawing that reads the folder and macOS would ask.
+- Picture: `Resources/welcome/favorites-light|dark.jpg` (Codex, prompts beside it).
+- **Test seam:** under `SE_E2E=1` Finder's list is `<SE_USER_DATA>/e2e-finder-favorites.json` (`[{"name","path"}]`); without the file nothing is asked, so no other test meets the dialog. State `features.finderImport`
+  = `{isOpen, windowNumber, record, rows[{path, title, ticked}]}`; ids `finder-import.row:<path>`, `.import`, `.not-now`. e2e `FI1_FinderImportTests`.
+
 ### The picture and video viewer (X17: `Features/ImageViewer`, Core `ImageViewer.swift`)
 
 Double-click (⌘O, ⌘↓, Open) on a picture **or a video** opens **one reusable viewer window**: a standard titled window with a unified glass toolbar
