@@ -73,6 +73,7 @@ final class SessionRecorder {
     func windowMayClose(_ controller: BrowserWindowController) {
         guard !isRestoring, !isTerminating, pauseDepth == 0 else { return }
         if closing?.tabs.contains(ObjectIdentifier(controller)) == true { return }
+        TerminalSetupsModel.shared.rememberPrograms()
         closing = (currentSnapshot(), Set(AppServices.shared.windows.tabs(of: controller).map(ObjectIdentifier.init)))
     }
 
@@ -116,6 +117,7 @@ final class SessionRecorder {
     func saveForTermination() {
         guard !isTerminating else { return }
         pauseDepth = 0
+        TerminalSetupsModel.shared.rememberPrograms()
         saveNow()
         isTerminating = true
     }
@@ -148,6 +150,11 @@ final class SessionRecorder {
         }
         return SessionWindow(
             frame: SessionFrame(frame), isFullScreen: isFullScreen, selectedTab: group.firstIndex { $0 === shown } ?? 0,
-            tabs: group.map { $0.context.model.state.sessionTab })
+            tabs: group.map { controller in
+                let state = controller.context.model.state
+                // only a saved setup starts its programs again (TM12)
+                guard state.activeTab.setupID != nil else { return state.sessionTab }
+                return RunningPrograms.fill(state.sessionTab, from: state.activeTab)
+            })
     }
 }

@@ -3327,7 +3327,7 @@ beep (nothing under e2e; `state.features.terminal.refusedSplits` counts them) �
 ### Saved terminal setups in the footer (TM5: `Features/TerminalSetups`, Core `Terminal/TerminalSetups.swift`)
 
 A **setup** is a tab's layout and folders saved by name: the layout and divider shares, each file pane's folder / view mode / sort / hidden flag, and each terminal pane
-with its TM3 split tree, shares and each shell's folder. **No command is ever re-run or typed**; shells start fresh as login shells (zsh is never typed into, TM2).
+with its TM3 split tree, shares and each shell's folder. Shells start fresh as login shells; **the only things ever started in them are the dev server or agent that ran there (TM12, below)**.
 
 - **Store.** Core `TerminalSetups` (`{version, items[{id, name, tab: SessionTab}]}`) in `<settings>/terminal-setups.json` (settings key `terminal-setups`), via `AppServices.settings`.
   It reuses Session.swift's tab encoding; a damaged file, another version or a bad item reads as no setups / skips that item; max 100 setups, names ≤ 60 characters, whitespace
@@ -3352,6 +3352,18 @@ with its TM3 split tree, shares and each shell's folder. **No command is ever re
   Tests: Core `TerminalSetupsTests` (15: store, damaged / old files, snapshot, fresh ids, session, Open Here, chip fit); e2e `TM5_TerminalSetupsTests` (save, menu line, names, Open in New Tab, Open Here with a
   busy shell, spinner, Go to It, chip menu, relaunch, damaged file, vanished folders, overflow, screenshots `TM5-terminal-setups[-dark].png`).
 - **Known limits (hand check).** Busy is polled (≤ 1 s late); a setup open in several tabs spins when any of them is busy; Go to It across macOS Spaces was not tried by hand.
+
+### A setup starts its server and its agent again (TM12: Core `Terminal/ShellProgram.swift`, app `Features/Terminal/RunningPrograms.swift`)
+
+Owner's words: "`ng s` and Claude open on the same context". A tab that is a saved setup comes back (relaunch, or its chip when it is open nowhere) with what its shells ran.
+- **Only what is safe to start twice** (`ShellProgram`): a dev server by an allow-list (`ng s`, `npm start`, `vite`…; one plain command, after an optional `cd x &&`; no other shell syntax), Claude Code and
+  Codex. Never a deploy, a build or an unknown command. The same rule reads the file, so an edited file cannot name anything else. Options are an allow-list too; a first prompt is never said again.
+- **Which conversation:** Claude: `~/.claude/sessions/<pid>.json` of the running process (`--resume <id>`; without a record the agent starts fresh; never while the conversation is open in another process).
+  Codex names it nowhere: the interactive record (`~/.codex/sessions/…`) last written since it started, with its folder. Both files are undocumented: re-measure when it stops working.
+- **Kept** in `SessionPane.programs` (by shell, reading order). Session = exactly what runs at the quit (setup tabs only). Setup = sticky (`TerminalSetups.remember(forgets: false)`, every 5 s, before a window closes
+  and at quit): a stopped server stays the setup's until "Update with This Tab". A second copy of an open setup starts nothing.
+- **Started** once, at the shell's first prompt, when its screen first shows, never after the user typed: zsh through a key of our own (`ESC[5734~<line>ESC[201~`, widget `__se_run`, empty first line only), bash typed.
+  Other shells start nothing. State: `features.terminalSetups.items[].programs`. e2e `TM12_SetupProgramsTests` (stand-in `ng` and `claude`).
 
 ### What a chip says: working, waiting, finished (TM6: Core `Terminal/TerminalActivity.swift`, `TerminalSession`, `Features/TerminalSetups`)
 

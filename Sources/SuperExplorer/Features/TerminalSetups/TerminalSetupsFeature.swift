@@ -6,7 +6,8 @@ import SwiftUI
 ///
 /// A window set up the way the user likes — files on a project, a terminal split into the shells that serve it — is saved from the footer's
 /// "Save Setup" button (or View ▸ Terminal ▸ Save Setup…) and from then on is a chip in the footer of EVERY window: click it to come back to
-/// it. A setup holds layout and folders only; opening one starts fresh login shells in their folders and never runs or types a command.
+/// it. A setup holds layout and folders; opening one starts fresh login shells in their folders, and in them the dev servers and agents that
+/// ran there (TM12, `ShellProgram`) — never any other command.
 /// A chip shows what the shells of a tab that has that setup open are doing (TM6, `TerminalActivity`): it spins while something works, is
 /// yellow while a program waits for the user's answer, and green when work ended in a tab nobody was looking at — until that tab is in front.
 ///
@@ -121,6 +122,7 @@ enum TerminalSetupsProbe {
                 "id": setup.id, "name": setup.name, "openIn": openIn, "openCount": open.count, "busy": model.busy.contains(setup.id),
                 "activity": (model.activity[setup.id] ?? .idle).rawValue, "note": model.notes[setup.id] ?? "",
                 "selected": focusedTab?.setupID == setup.id, "panes": setup.tab.panes.count,
+                "programs": setup.tab.programs.map { $0.commandLine() },
                 "terminals": setup.tab.panes.filter { $0.viewMode == PaneViewMode.terminal }.count,
                 "shells": setup.tab.panes.filter { $0.viewMode == PaneViewMode.terminal }.map { $0.terminalSplit?.tree.leafCount ?? 1 }.reduce(0, +),
             ]

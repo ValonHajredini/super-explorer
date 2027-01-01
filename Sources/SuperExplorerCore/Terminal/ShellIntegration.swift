@@ -134,6 +134,16 @@ public enum ShellIntegration {
         return "$'" + folder.utf8.map { String(format: "\\x%02x", $0) }.joined() + "'"
     }
 
+    /// What starts `command` at the prompt (TM12: a saved setup's server or agent; `ShellProgram` says what may). zsh gets a key of our
+    /// own, as for a folder, and runs it only at an empty first line.
+    public static func run(_ command: String, kind: Kind) -> [UInt8]? {
+        guard !command.isEmpty, !command.unicodeScalars.contains(where: { $0.properties.generalCategory == .control }) else { return nil }
+        switch kind {
+        case .zsh: return Array("\u{1B}[5734~\(command)\u{1B}[201~".utf8)
+        case .bash: return Array("\u{15}\(command)\r".utf8)
+        }
+    }
+
     // MARK: the scripts
 
     static let scripts: [String: String] = [
@@ -210,11 +220,24 @@ public enum ShellIntegration {
           return 0
         }
 
+        # the same for a program of a saved setup: \e[5734~<command>\e[201~
+        __se_run() {
+          emulate -L zsh
+          local line=
+          zle .bracketed-paste line 2>/dev/null
+          if [[ $CONTEXT == start && -z $BUFFER && -z $PREBUFFER && -n $line ]]; then
+            BUFFER=$line
+            zle .accept-line
+          fi
+          return 0
+        }
+
         # bound again for every line, in every keymap, so a plugin that rebuilt them cannot leave the key to be read as text
         __se_line_init() {
           local km
           for km in main emacs viins vicmd; do
             bindkey -M $km '\e[5733~' __se_cd 2>/dev/null
+            bindkey -M $km '\e[5734~' __se_run 2>/dev/null
           done
         }
 
@@ -224,6 +247,7 @@ public enum ShellIntegration {
           precmd_functions=(${precmd_functions:#__se_install})
           if autoload -Uz add-zle-hook-widget 2>/dev/null; then
             zle -N __se_cd
+            zle -N __se_run
             zle -N __se_line_init
             add-zle-hook-widget line-init __se_line_init
             # now too: a plugin that takes zle-line-init over must not leave the key unbound, to land on the line as text

@@ -34,6 +34,47 @@ final class TerminalSession {
     /// The command line the shell said it is running.
     private var runningLine: String?
 
+    // MARK: what it starts again (TM12)
+
+    /// What this shell is to start at its first prompt; `nil` once that is done (or given up).
+    private var pendingProgram: ShellProgram?
+    /// What was started for the user and when: it is not in the foreground yet for a moment.
+    private var startedProgram: (program: ShellProgram, at: Double)?
+
+    /// What runs here that a saved setup may start again.
+    var program: ShellProgram? {
+        if let pendingProgram { return pendingProgram }
+        guard started, let process, isRunning else { return started ? nil : model?.pane(paneID)?.programs[shellID.raw] }
+        if let job = process.foregroundJob {
+            return RunningPrograms.program(group: job, line: runningLine, folder: process.workingDirectory, shell: shellID)
+        }
+        if let startedProgram, Self.now - startedProgram.at < 10 { return startedProgram.program }
+        return nil
+    }
+
+    /// Start what the setup's shell was running, once, at an empty prompt — and not at all when the user was quicker.
+    private func startPendingProgram() {
+        guard let program = pendingProgram, let integration else { return pendingProgram = nil }
+        Task { [weak self] in
+            // the prompt's mark comes a moment before the line editor; an agent that was just quit may still be leaving its conversation
+            for _ in 0..<100 {
+                guard let self, pendingProgram != nil, isRunning, !userActed else { break }
+                if atPrompt, let process, process.foregroundJob == nil, !process.readsWholeLines,
+                    let line = RunningPrograms.line(toStart: program)
+                {
+                    guard let bytes = ShellIntegration.run(line, kind: integration) else { break }
+                    atPrompt = false
+                    startedProgram = (program, Self.now)
+                    pendingProgram = nil
+                    process.write(bytes)
+                    return
+                }
+                try? await Task.sleep(for: .milliseconds(50))
+            }
+            self?.pendingProgram = nil
+        }
+    }
+
     // MARK: activity (TM6)
 
     /// What this shell is doing, for its setup's chip: the rules and their clock are Core's `ShellActivity`.
@@ -134,6 +175,8 @@ final class TerminalSession {
             var isFolder: ObjCBool = false
             return FileManager.default.fileExists(atPath: url.path, isDirectory: &isFolder) && isFolder.boolValue
         }.path
+        // not in another folder than the one it ran in
+        if folder == shellFolder.path { pendingProgram = pane.programs[shellID.raw] }
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1"
         let terminal = view.getTerminal()
         var environment = ShellLaunch.environment(
@@ -217,6 +260,7 @@ final class TerminalSession {
     }
 
     private func promptShown() {
+        if pendingProgram != nil { startPendingProgram() }
         followShellFolder()
         // the pane moved again while a `cd` was on its way
         guard isPrimary, follow.takePending() != nil, let target = followTarget, let folder = model?.pane(target)?.path

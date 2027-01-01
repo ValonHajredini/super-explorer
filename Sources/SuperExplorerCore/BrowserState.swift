@@ -42,6 +42,8 @@ public struct PaneState: Sendable, Equatable, Identifiable {
     public internal(set) var taggedFiles: String?
     /// A terminal pane that has been split (TM3): the shells it holds. `nil` = one shell, the pane's own (`TerminalShells.swift`).
     public internal(set) var terminalSplit: TerminalSplit?
+    /// What the shells of a pane that came back are to start again (TM12), by shell; read once, when a shell starts.
+    public internal(set) var programs: [String: ShellProgram] = [:]
 
     public init(
         id: PaneID = PaneID(), path: URL, viewMode: String = "list", sort: SortSpec = .default,

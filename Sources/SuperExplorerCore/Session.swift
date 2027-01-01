@@ -124,6 +124,8 @@ public struct SessionPane: Codable, Equatable, Sendable {
     /// A terminal pane's split shells (TM3): the tree, each shell's folder and which one has the keyboard. Absent = one shell, which is
     /// how every older file reads. The shells' ids in it are labels: restoring gives every shell an id of its own again.
     public var terminalSplit: TerminalSplit?
+    /// What each shell of a saved setup's terminal was running and starts again (TM12), in reading order; `nil` = nothing.
+    public var programs: [ShellProgram?]?
 
     public init(
         path: String, history: [String]? = nil, historyIndex: Int = 0, selection: [String] = [], anchor: String? = nil,
@@ -155,7 +157,14 @@ public struct SessionPane: Codable, Equatable, Sendable {
             showHidden: (try? c.decodeIfPresent(Bool.self, forKey: .showHidden)) ?? false,
             partner: try? c.decodeIfPresent(Int.self, forKey: .partner),
             terminalSplit: try? c.decodeIfPresent(TerminalSplit.self, forKey: .terminalSplit))
+        // one that is not allowed (any more) costs only itself
+        if let saved = try? c.decodeIfPresent([Lenient<ShellProgram>].self, forKey: .programs) { programs = saved.map(\.value) }
     }
+}
+
+private struct Lenient<Value: Decodable>: Decodable {
+    var value: Value?
+    init(from decoder: any Decoder) throws { value = try? Value(from: decoder) }
 }
 
 /// A window frame in AppKit screen coordinates (origin bottom-left of the primary display), points.
@@ -223,6 +232,9 @@ extension PaneState {
         anchor = saved.anchor.map(PathUtil.url)
         // the shells of a split terminal come back as they were laid out, each in its folder (TM3); a file that holds none reads as one shell
         if isTerminal, let split = saved.terminalSplit { terminalSplit = TerminalSplit.restoring(split, paneID: id) }
+        if isTerminal, let saved = saved.programs {
+            for (shell, program) in zip(shells, saved) { programs[shell.raw] = program }
+        }
     }
 }
 
