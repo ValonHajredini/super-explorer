@@ -144,7 +144,7 @@ final class ShellProcess {
         return Double(base.numer) / Double(max(1, base.denom)) / 1e9
     }()
 
-    private static func members(ofGroup group: pid_t) -> [pid_t] {
+    static func members(ofGroup group: pid_t) -> [pid_t] {
         var members = [pid_t](repeating: 0, count: 64)
         let count = proc_listpgrppids(group, &members, Int32(members.count * MemoryLayout<pid_t>.size))
         return members.prefix(Int(max(0, count))).filter { $0 > 0 }
@@ -159,7 +159,7 @@ final class ShellProcess {
         return nil
     }
 
-    private static func arguments(of pid: pid_t) -> [UInt8] {
+    static func arguments(of pid: pid_t) -> [UInt8] {
         var name: [Int32] = [CTL_KERN, KERN_PROCARGS2, pid]
         var size = 0
         guard sysctl(&name, 3, nil, &size, nil, 0) == 0, size > 0 else { return [] }

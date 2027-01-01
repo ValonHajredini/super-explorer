@@ -38,7 +38,10 @@ extension PaneState {
 
     /// A pane rebuilt from the session (a folder that vanished was swapped for its nearest parent) keeps the shells the live pane has: their
     /// ids are the ones the running shells are known by.
-    public mutating func keepShells(of live: PaneState) { terminalSplit = live.terminalSplit }
+    public mutating func keepShells(of live: PaneState) {
+        terminalSplit = live.terminalSplit
+        programs = live.programs
+    }
 
     /// Split `shell` along `axis`: a new shell, in `folder` (default: the folder `shell` is in), becomes its second half and gets the
     /// keyboard. Returns it; `nil` when this is no terminal or has no such shell.

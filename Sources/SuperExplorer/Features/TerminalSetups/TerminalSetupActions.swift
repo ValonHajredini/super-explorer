@@ -23,13 +23,19 @@ enum TerminalSetupActions {
         let suggested = model.setups.suggestedName(for: FileManager.default.displayName(atPath: folder.path))
         askName(
             kind: "save", title: String(localized: "Save terminal setup"),
-            message: String(localized: "Name this arrangement of panes and terminals. Opening it brings back the layout and the folders; nothing is run."),
+            message: String(localized: "Name this arrangement of panes and terminals. Opening it brings back the layout and the folders, and starts again what is known to be safe: dev servers, Claude Code and Codex."),
             initial: suggested, confirm: String(localized: "Save"), on: window
         ) { name in
             // the tab may have changed while the sheet was up: what it is now is what is saved — if it still can be
             guard canSave(in: context) else { return }
             var made: TerminalSetup?
-            model.change { made = $0.add(name: name, tab: context.model.activeTab); return made != nil }
+            let now = context.model.activeTab
+            let running = RunningPrograms.fill(now.setupSnapshot, from: now)
+            model.change {
+                made = $0.add(name: name, tab: now)
+                if let made { $0.remember(id: made.id, running: running, forgets: true) }
+                return made != nil
+            }
             if let made { context.model.setSetupID(made.id) }
             model.refresh()
         }
@@ -70,7 +76,7 @@ enum TerminalSetupActions {
         }
         ask(
             kind: "open", title: String(localized: "Open “\(name)”?"),
-            message: String(localized: "It brings back its panes and its terminals in their folders. Nothing is run."),
+            message: openMessage(setup.tab.programs),
             buttons: [
                 (String(localized: "Open in New Tab"), "terminal-setup.open-tab"),
                 (String(localized: "Open Here"), "terminal-setup.open-here"),
@@ -83,6 +89,12 @@ enum TerminalSetupActions {
             default: break
             }
         }
+    }
+
+    private static func openMessage(_ programs: [ShellProgram]) -> String {
+        guard !programs.isEmpty else { return String(localized: "It brings back its panes and its terminals in their folders. Nothing is run.") }
+        let names = programs.map(\.title).formatted(.list(type: .and))
+        return String(localized: "It brings back its panes and its terminals in their folders, and starts \(names) again.")
     }
 
     /// The tab a click on the chip of `id` goes to, from `source`'s window: one in that window (the one shown most recently), else the
@@ -103,7 +115,9 @@ enum TerminalSetupActions {
 
     /// "Open in New Tab" in a chip's menu: the setup again in a tab of its own, even where it is already open.
     static func openInNewTab(_ id: String, from context: WindowContext) {
-        guard let setup = model.setups.setup(id: id) else { return }
+        guard var setup = model.setups.setup(id: id) else { return }
+        // a second copy starts nothing: the first one has the port and the conversation
+        if !model.tabs(of: id).isEmpty { setup.tab = setup.tab.withoutPrograms() }
         openInNewTab(setup, from: context)
     }
 
@@ -149,7 +163,13 @@ enum TerminalSetupActions {
     static func update(_ id: String, from context: WindowContext) {
         let tab = context.model.activeTab
         guard tab.hasTerminal, model.setups.contains(id: id) else { return }
-        model.change { $0.update(id: id, from: tab) }
+        let running = RunningPrograms.fill(tab.setupSnapshot, from: tab)
+        model.change {
+            let before = $0.setup(id: id)
+            $0.update(id: id, from: tab)
+            $0.remember(id: id, running: running, forgets: true)
+            return $0.setup(id: id) != before
+        }
         context.model.setSetupID(id)
         model.refresh()
     }

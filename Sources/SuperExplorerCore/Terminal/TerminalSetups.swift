@@ -2,7 +2,8 @@ import Foundation
 
 // Saved terminal setups (TM5): a tab's arrangement — its layout and divider shares, each file pane's folder, view, sort and hidden flag,
 // each terminal pane with its split shells (TM3), their shares and folders — kept under a name, shown as chips in every window's status
-// bar, and brought back with a click. Layout and folders only: a setup never holds, and opening one never types or runs, a command.
+// bar, and brought back with a click. Besides layout and folders it knows the dev servers and agents its shells ran (TM12, `ShellProgram`);
+// no other command is ever kept or run.
 //
 // The tab's snapshot is Session.swift's own encoding (`SessionTab`), so there is no second format; what a setup leaves out of it is
 // what is about THIS moment (history, selection, the setup id itself). Pure value rules, unit-tested in `TerminalSetupsTests`.

@@ -26,7 +26,13 @@ final class PaneViewController: NSViewController {
         view.setAccessibilityIdentifier("pane:\(context.paneID.raw)")
         for top in context.window.registry.paneTops.items {
             let v = top.make(context)
+            // A strip that is hidden when it comes here (a pane that opens as the Super Drop map, or as a terminal, has no "Open here" bar) is
+            // not set up by the stack: it kept its frame as constraints, and once it was shown it took the whole pane and left the files no height.
+            v.translatesAutoresizingMaskIntoConstraints = false
             stack.addArrangedSubview(v)
+            NSLayoutConstraint.activate([
+                v.leadingAnchor.constraint(equalTo: stack.leadingAnchor), v.trailingAnchor.constraint(equalTo: stack.trailingAnchor),
+            ])
         }
         // Back / Forward bring a folder back at the place it was left: the view is asked as the pane leaves it (N1)
         context.model.scrollSavers[context.paneID] = { [weak self] in

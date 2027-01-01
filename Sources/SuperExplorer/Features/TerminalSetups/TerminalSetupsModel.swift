@@ -34,6 +34,8 @@ final class TerminalSetupsModel {
     @ObservationIgnored private var timer: Task<Void, Never>?
     @ObservationIgnored private var lookPending = false
     @ObservationIgnored private var observers: [NSObjectProtocol] = []
+    /// What the open setups ran at the last look (TM12).
+    @ObservationIgnored private var lastPrograms: [[ShellProgram]] = []
 
     private init() {
         // a damaged file is no setups; a file of another version too (never half-read)
@@ -136,15 +138,33 @@ final class TerminalSetupsModel {
         }
         if open, timer == nil {
             timer = Task { @MainActor [weak self] in
+                var looks = 0
                 while !Task.isCancelled {
                     try? await Task.sleep(for: .seconds(1))
                     self?.refresh()
+                    looks += 1
+                    if looks % 5 == 0 { self?.rememberPrograms() }
                 }
             }
         } else if !open {
             timer?.cancel()
             timer = nil
         }
+    }
+
+    /// Note what the shells of the open setups run, so that a setup that is opened again — and a session after a crash — starts it again
+    /// (TM12). Every five seconds while a terminal is open, and before a window closes or the app quits.
+    func rememberPrograms() {
+        var seen: [[ShellProgram]] = []
+        for setup in setups.items {
+            guard let tab = tabs(of: setup.id).first?.context.model.activeTab, !setup.differs(from: tab) else { continue }
+            let running = RunningPrograms.fill(tab.setupSnapshot, from: tab)
+            seen.append(running.programs)
+            change { $0.remember(id: setup.id, running: running, forgets: false) }
+        }
+        guard seen != lastPrograms else { return }
+        lastPrograms = seen
+        SessionRecorder.shared.scheduleSave()
     }
 
     /// A shell said something changed: look once, a moment later, whatever the number of shells that said it.
