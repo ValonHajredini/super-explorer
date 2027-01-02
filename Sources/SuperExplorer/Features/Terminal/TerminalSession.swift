@@ -55,14 +55,19 @@ final class TerminalSession {
     /// Start what the setup's shell was running, once, at an empty prompt — and not at all when the user was quicker.
     private func startPendingProgram() {
         guard let program = pendingProgram, let integration else { return pendingProgram = nil }
+        let began = Self.now
         Task { [weak self] in
-            // the prompt's mark comes a moment before the line editor; an agent that was just quit may still be leaving its conversation
-            for _ in 0..<100 {
-                guard let self, pendingProgram != nil, isRunning, !userActed else { break }
-                if atPrompt, let process, process.foregroundJob == nil, !process.readsWholeLines,
-                    let line = RunningPrograms.line(toStart: program)
-                {
-                    guard let bytes = ShellIntegration.run(line, kind: integration) else { break }
+            // the prompt's mark comes a moment before the line editor
+            var patience = Self.now + 5
+            while let self, pendingProgram != nil, isRunning, !userActed, Self.now < patience {
+                if atPrompt, let process, process.foregroundJob == nil, !process.readsWholeLines {
+                    // an agent that was just quit (an update: a second ago) leaves its conversation only when its own hooks are done (TM13)
+                    if RunningPrograms.isStillOpen(program) {
+                        patience = min(Self.now + 5, began + 60)
+                        try? await Task.sleep(for: .milliseconds(500))
+                        continue
+                    }
+                    guard let bytes = ShellIntegration.run(RunningPrograms.line(toStart: program), kind: integration) else { break }
                     atPrompt = false
                     startedProgram = (program, Self.now)
                     pendingProgram = nil

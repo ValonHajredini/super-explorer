@@ -124,7 +124,7 @@ public struct SessionPane: Codable, Equatable, Sendable {
     /// A terminal pane's split shells (TM3): the tree, each shell's folder and which one has the keyboard. Absent = one shell, which is
     /// how every older file reads. The shells' ids in it are labels: restoring gives every shell an id of its own again.
     public var terminalSplit: TerminalSplit?
-    /// What each shell of a saved setup's terminal was running and starts again (TM12), in reading order; `nil` = nothing.
+    /// What each shell of the terminal was running and starts again (TM12; outside a saved setup only an agent, TM13), in reading order; `nil` = nothing.
     public var programs: [ShellProgram?]?
 
     public init(

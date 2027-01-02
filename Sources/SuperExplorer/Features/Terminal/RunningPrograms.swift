@@ -27,12 +27,17 @@ enum RunningPrograms {
         return line.flatMap(ShellProgram.server(line:))
     }
 
-    /// The line to type; `nil` while the conversation is still open in another process (two Claudes in one would tear it apart).
-    static func line(toStart program: ShellProgram) -> String? {
+    /// The conversation is still open in another process (two Claudes in one would tear it apart).
+    static func isStillOpen(_ program: ShellProgram) -> Bool {
+        guard case .agent(.claude, let conversation?, _) = program else { return false }
+        return isOpenElsewhere(conversation)
+    }
+
+    /// The line to type.
+    static func line(toStart program: ShellProgram) -> String {
         guard case .agent(let agent, let conversation?, _) = program else { return program.commandLine() }
         switch agent {
         case .claude:
-            if isOpenElsewhere(conversation) { return nil }
             // one in which nothing was said yet has no record, and `--resume` would only fail
             return program.commandLine(resumes: hasClaudeRecord(conversation))
         case .codex: return program.commandLine()
@@ -111,11 +116,13 @@ enum RunningPrograms {
     // MARK: a whole tab
 
     /// `saved`, the snapshot of `tab`, with what its shells run now (a shell that was not on screen yet: what it is still to start).
+    /// A tab that is no saved setup brings back its agents only (TM13): a conversation is the user's work, a server is the setup's.
     static func fill(_ saved: SessionTab, from tab: TabState) -> SessionTab {
         var saved = saved
         for (at, pane) in tab.panes.enumerated() where pane.isTerminal && saved.panes.indices.contains(at) {
-            let programs = pane.shells.map { shell in
-                if let session = TerminalSession.all[shell] { session.program } else { pane.programs[shell.raw] }
+            let programs = pane.shells.map { shell -> ShellProgram? in
+                let program = if let session = TerminalSession.all[shell] { session.program } else { pane.programs[shell.raw] }
+                return tab.setupID != nil || program?.isAgent == true ? program : nil
             }
             saved.panes[at].programs = programs.contains { $0 != nil } ? programs : nil
         }

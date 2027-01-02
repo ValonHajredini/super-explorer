@@ -3365,6 +3365,11 @@ Owner's words: "`ng s` and Claude open on the same context". A tab that is a sav
 - **Started** once, at the shell's first prompt, when its screen first shows, never after the user typed: zsh through a key of our own (`ESC[5734~<line>ESC[201~`, widget `__se_run`, empty first line only), bash typed.
   Other shells start nothing. State: `features.terminalSetups.items[].programs`. e2e `TM12_SetupProgramsTests` (stand-in `ng` and `claude`).
 
+**TM13 — Claude Code and Codex come back in EVERY tab** (the owner, after an update: "did not keep open the claude on terminal"). A tab that is no saved setup brings
+back its agents, never its servers (`RunningPrograms.fill`). The session is written when what runs changes (looked at every 5 s), so a crash keeps it too. An agent
+that was just quit leaves its conversation only when its SessionEnd hooks are done: the new shell waits up to 60 s for that (5 s lost it), and stops when the user types.
+A version older than 0.9.28 recorded nothing, so the update FROM it cannot bring anything back.
+
 ### What a chip says: working, waiting, finished (TM6: Core `Terminal/TerminalActivity.swift`, `TerminalSession`, `Features/TerminalSetups`)
 
 Owner's words: "the loading should show only if something is running … if Claude is waiting for an answer the terminal tab should be yellow, and if it is finished

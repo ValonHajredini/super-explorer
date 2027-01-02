@@ -34,7 +34,7 @@ final class TerminalSetupsModel {
     @ObservationIgnored private var timer: Task<Void, Never>?
     @ObservationIgnored private var lookPending = false
     @ObservationIgnored private var observers: [NSObjectProtocol] = []
-    /// What the open setups ran at the last look (TM12).
+    /// What the open tabs ran at the last look (TM12).
     @ObservationIgnored private var lastPrograms: [[ShellProgram]] = []
 
     private init() {
@@ -152,15 +152,19 @@ final class TerminalSetupsModel {
         }
     }
 
-    /// Note what the shells of the open setups run, so that a setup that is opened again — and a session after a crash — starts it again
+    /// Note what the shells run, so that a setup that is opened again — and every tab, in a session after a crash (TM13) — starts it again
     /// (TM12). Every five seconds while a terminal is open, and before a window closes or the app quits.
     func rememberPrograms() {
         var seen: [[ShellProgram]] = []
-        for setup in setups.items {
-            guard let tab = tabs(of: setup.id).first?.context.model.activeTab, !setup.differs(from: tab) else { continue }
+        for controller in AppServices.shared.windows.controllers {
+            let tab = controller.context.model.activeTab
+            guard tab.panes.contains(where: \.isTerminal) else { continue }
             let running = RunningPrograms.fill(tab.setupSnapshot, from: tab)
             seen.append(running.programs)
-            change { $0.remember(id: setup.id, running: running, forgets: false) }
+            guard let id = tab.setupID, let setup = setups.items.first(where: { $0.id == id }), !setup.differs(from: tab),
+                tabs(of: id).first === controller
+            else { continue }
+            change { $0.remember(id: id, running: running, forgets: false) }
         }
         guard seen != lastPrograms else { return }
         lastPrograms = seen

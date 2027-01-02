@@ -11,6 +11,8 @@ public enum ShellProgram: Equatable, Hashable, Sendable {
 
     public enum Agent: String, Codable, Sendable, CaseIterable { case claude, codex }
 
+    public var isAgent: Bool { if case .agent = self { true } else { false } }
+
     /// The line that starts it. `resumes: false` starts an agent without its conversation (there is nothing recorded to go back to).
     public func commandLine(resumes: Bool = true) -> String {
         switch self {

@@ -152,8 +152,7 @@ final class SessionRecorder {
             frame: SessionFrame(frame), isFullScreen: isFullScreen, selectedTab: group.firstIndex { $0 === shown } ?? 0,
             tabs: group.map { controller in
                 let state = controller.context.model.state
-                // only a saved setup starts its programs again (TM12)
-                guard state.activeTab.setupID != nil else { return state.sessionTab }
+                // a saved setup starts its programs again (TM12), any other tab its Claude Code and Codex (TM13)
                 return RunningPrograms.fill(state.sessionTab, from: state.activeTab)
             })
     }

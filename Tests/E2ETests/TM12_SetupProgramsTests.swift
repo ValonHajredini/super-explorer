@@ -17,7 +17,7 @@ struct SetupProgramsTests {
         mkdir -p ~/.claude/sessions ~/.claude/projects/p
         print -r -- "{\\"pid\\":$$,\\"sessionId\\":\\"$id\\"}" > ~/.claude/sessions/$$.json
         : >> ~/.claude/projects/p/$id.jsonl
-        trap 'rm -f ~/.claude/sessions/$$.json; exit 0' HUP TERM INT
+        trap 'trap "" HUP; [[ -f ~/slow ]] && sleep 8; rm -f ~/.claude/sessions/$$.json; exit 0' HUP TERM INT
         print -r -- "$id $*" >> ~/claude.log
         print "claude is here"
         while true; do sleep 0.2; done
@@ -117,6 +117,38 @@ struct SetupProgramsTests {
             try await U.waitForShells(app, 2, tab: 2)
             try await Task.sleep(for: .seconds(2))
             #expect(try await U.shells(app, tab: 2).allSatisfy { ($0["busy"].string ?? "") == "" })
+        }
+    }
+
+    @Test("TM13: a tab that is no setup brings Claude back in its conversation, also when the old one is slow to leave; not its server")
+    func claudeInAnyTab() async throws {
+        let home = try Self.makeHome()
+        defer { home.delete() }
+        let data = try Fixture.make([:])
+        defer { data.delete() }
+        let project = home.path("Projects/mybenpapi")
+        try home.write("slow", "")  // leaves eight seconds after it is hung up, as one whose hooks still run
+        let first = try await SuperExplorerApp.launch(startPath: project, home: home.path, userData: data.path, env: T.env)
+        let id: String
+        do {
+            id = try await Self.arrange(first, home: home)
+            // kept without a quit, too: a crash brings it back
+            let file = data.path("settings/session.json")
+            let deadline = ContinuousClock.now + .seconds(15)
+            while (try? String(contentsOfFile: file, encoding: .utf8))?.contains(id) != true, .now < deadline {
+                try await Task.sleep(for: .milliseconds(200))
+            }
+            #expect(try String(contentsOfFile: file, encoding: .utf8).contains(id))
+        } catch {
+            await first.quit()
+            throw error
+        }
+        await first.quit()
+
+        try await SuperExplorerApp.withApp(startPath: project, home: home.path, userData: data.path, env: T.env) { app in
+            try await app.waitUntil(timeout: 40, "Claude is back") { Self.shows($0, "claude is here") }
+            #expect(Self.log(home) == ["\(id) --chrome", "\(id) --resume \(id) --chrome"], "the same conversation, the same options")
+            #expect(!Self.shows(try await app.state(), "serving s"), "a server belongs to a saved setup")
         }
     }
 
